@@ -553,7 +553,7 @@ describe('one-time peer configuration', () => {
     })
     await screen.findByRole('heading', { name: 'Your peer is ready' })
     expect(
-      screen.getByTitle('WireGuard client configuration'),
+      await screen.findByTitle('WireGuard client configuration'),
     ).toBeInTheDocument()
     expect(
       fetchMock.mock.calls.filter(([url]) =>

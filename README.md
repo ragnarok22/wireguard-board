@@ -24,12 +24,14 @@ the same proxy handler through Vite.
 - **Overview:** check readiness, peer counts, VPN endpoint, address pool and capacity.
 - **Peer management:** list, create, inspect and delete VPN clients on the selected
   server. A peer represents a WireGuard device or client.
+- **Preshared keys (PSKs):** use the node default or choose a setting for a new
+  peer. Prepare, activate, discard or disable a PSK on an existing active peer.
 - **Client configurations:** download a ready-to-import `.conf` file when creating
   a peer with API-generated keys, copy the configuration or scan its QR code.
   QR codes are generated locally without sending keys to external services.
-- **Monitoring:** view traffic statistics and the latest handshake reported by
-  the API, receive/send rates, CPU, memory and data-filesystem usage; inspect, copy
-  or download Prometheus metrics on demand.
+- **Monitoring:** inspect persistent peer totals, last activity, traffic rates,
+  interface counters, CPU, memory and data-filesystem usage. View network metrics
+  and copy or download the full Prometheus exposition on demand.
 - **Durable operations:** follow pending creation and revocation until the backend
   verifies the change in WireGuard.
 - **Refresh:** automatic polling every 15 seconds in the active view, plus manual
@@ -89,7 +91,11 @@ loopback URL is not reachable through the public-destination proxy.
 | `GET`    | `/v1/peers?limit=100&after=<UUID>`    | Load all pages of desired peers and their observations.            |
 | `POST`   | `/v1/peers`                           | Create a generated-key or external-key client.                     |
 | `GET`    | `/v1/peers/{peer_id}`                 | Inspect a UUID peer, its lifecycle and applied state.              |
-| `GET`    | `/v1/peers/{peer_id}/config-template` | Retrieve a complete template with a private-key placeholder.       |
+| `GET`    | `/v1/peers/{peer_id}/stats`           | Read persistent usage and activity for the selected peer.          |
+| `GET`    | `/v1/peers/{peer_id}/config-template` | Retrieve a template with placeholders for client secrets.          |
+| `POST`   | `/v1/peers/{peer_id}/psk/prepare`     | Prepare a one-time PSK profile without changing the tunnel.        |
+| `PUT`    | `/v1/peers/{peer_id}/psk`             | Activate the saved preparation by UUID.                            |
+| `DELETE` | `/v1/peers/{peer_id}/psk`             | Discard the preparation or remove an active PSK.                   |
 | `DELETE` | `/v1/peers/{peer_id}`                 | Revoke a client immediately or start a pending revocation.         |
 | `GET`    | `/v1/operations/{operation_id}`       | Follow pending operations until complete or cancelled.             |
 | `GET`    | `/livez`                              | Process liveness and application version.                          |
@@ -99,8 +105,8 @@ loopback URL is not reachable through the public-destination proxy.
 The initial generated-key response includes the private key and complete `client_config`
 once, even when accepted as pending. Save them immediately. An existing peer's
 configuration template includes both `[Interface]` and `[Peer]`, with
-`PrivateKey = <YOUR_PRIVATE_KEY>`. Replace that placeholder locally with your retained
-private key before import. The API has no private-key recovery endpoint.
+`PrivateKey = <YOUR_PRIVATE_KEY>` and, when enabled, `PresharedKey = <YOUR_PRESHARED_KEY>`.
+Replace these placeholders locally before import. The API cannot recover either secret.
 
 ### Persistence and configurations
 
@@ -111,20 +117,24 @@ private key before import. The API has no private-key recovery endpoint.
 - Queries are isolated by server and session. Updating credentials, locking a
   connection or removing it discards its cache.
 - Creation uses `POST /v1/peers` with `key_mode: "generated"` or `"external"`, an
-  optional bare IPv4 `address`, and a distinct `Idempotency-Key`. External mode
-  requires a canonical WireGuard public key. CIDRs and `allowed_ips` are not accepted.
+  optional bare IPv4 `address`, optional boolean `use_psk`, and a distinct
+  `Idempotency-Key`. External mode requires the device's canonical nonzero WireGuard
+  public key. CIDRs, the server's own key and `allowed_ips` are not accepted.
 - The board downloads `client_config` exactly as returned by the backend, retaining
-  its DNS, endpoint and routes. It does not rebuild the file or make a second request
+  its DNS, optional MTU, endpoint and routes. It does not rebuild the file or make a second request
   to obtain the generated configuration.
-- Download the file before closing the dialog. Private keys are not saved in
-  browser storage and cannot be recovered later through the API.
+- Download the file before closing the dialog. Private keys, PSKs, preparation IDs
+  and profiles stay out of browser storage. Protect any files and clipboard contents
+  you save yourself.
 - A `202` creation is pending, not a completed setup. **Download .conf**, **Copy config**
   and **Save creation response** let you retain credentials immediately; wait for
   operation completion before importing or activating the tunnel. Its QR is shown
   only after completion. `cancelled` means creation was superseded by deletion.
 - Creation and deletion are not retried automatically. **Retry same request** resends
-  the identical body and idempotency key after a creation failure. A replay recovers
-  peer/operation identity but returns no private key or complete generated config.
+  the identical body and idempotency key after an uncertain creation result. A replay
+  recovers peer/operation identity without returning credentials. A rejected request
+  can be edited and submitted with a fresh key. The board uses `409` codes to explain
+  address reservations, exhausted pools, duplicate keys and idempotency conflicts.
   If the initial generated response was lost, revoke the recovered peer, wait for
   completed revocation, then create a replacement with a new request key.
 - A `204` deletion is complete. A `202` deletion stays pending and retains the address
@@ -138,6 +148,36 @@ private key before import. The API has no private-key recovery endpoint.
   template .conf**. When supplying your own public key, configure the private key
   on the device using this template.
 
+### Preshared keys
+
+In **Add peer → Advanced options**, **Server default** omits `use_psk` so the
+node applies `WG_PSK_DEFAULT`. **Enable PSK** and **Disable PSK** override it for
+this request. With an external public key and PSK enabled, the first response
+contains the real PSK and `<YOUR_PRIVATE_KEY>`. Save the profile immediately and
+insert the device's private key locally. Only complete generated profiles get a QR.
+
+For an existing active peer, open **Manage PSK**:
+
+1. **Prepare PSK** returns an updated profile once. Save it and the preparation
+   ID. Preparing leaves the current tunnel running. Add the `PresharedKey` line
+   to the client's `[Peer]` section or fill in the private key locally.
+2. Keep a separate management connection open. Confirm you have the profile,
+   then **Activate PSK**. The board sends only `preparation_id`. Switch the client
+   to the updated profile and verify a fresh handshake.
+3. If you closed the dialog, enter the saved preparation ID to resume. If the
+   profile was lost before activation, **Discard preparation** and prepare again.
+   To remove or replace an active PSK, **Disable PSK** and remove `PresharedKey`
+   from the client. The peer retains its UUID, address and key pair.
+
+Both removal actions use the same endpoint. Check the current state before
+confirming, especially when another administrator may be making changes. A `202`
+PSK change is tracked by reading the peer at the `Retry-After` interval until
+`applied` is true and `psk_enabled` matches the request. Tracking continues with
+the dialog closed while that server is selected. Preparations and changes are
+never automatically resubmitted.
+
+### Peer traffic and activity
+
 Peer-row traffic is shown from the server's perspective as cumulative values from
 the WireGuard snapshot. **Recent** means a handshake occurred within the last three
 minutes; it does not represent a permanent connection or confirm reachability.
@@ -145,6 +185,18 @@ Missing observations display as unavailable rather than invented zero traffic.
 The readiness probe returns `503` with `status: "not_ready"` when the node is not
 converged; this is distinct from process liveness. Prometheus `NaN` peer counts and
 `-1` pending-operation counts also indicate unavailable data.
+
+Open **Peer details → Persistent traffic** to see totals for that UUID across
+interface restarts, the last recorded handshake, last seen time and sampled rates.
+RX is client upload and TX is client download. A handshake or increased RX counts
+as activity; TX alone does not. Choose a 1, 3 (default), 15 or 60 minute window.
+The proxy accepts `activity_window_seconds` from 1 through 3600. The window
+changes the activity label only. Totals are displayed in rounded IEC units.
+Confirmed revocation deletes the totals, even if a replacement reuses the IP.
+
+Only the open peer requests statistics. A new peer may briefly report `503`
+until the first sample arrives. The board retries and hides stale samples after
+errors. `Unknown` timestamps and `—` rates distinguish missing data from zero.
 
 ### VPN and system telemetry
 
@@ -175,6 +227,9 @@ remain usable. The connection test does not require these collectors to be healt
 - Both panels show the backend sample timestamp, age at fetch and measured interval.
   Backend sampling is independent of dashboard polling. Stale/failed samples return
   safe errors such as `telemetry_unavailable`; they are not treated as healthy zeros.
+- **Metrics** shows the observed interface MTU and network namespace counters for
+  forwarding, fragmentation, reassembly failures and local TCP retransmissions
+  when available. The raw Prometheus text remains available below the summary.
 
 ### Versions and update checks
 
@@ -204,7 +259,9 @@ unreachable connections show the installed version as unavailable.
 The browser sends requests only to the board's own `/api/wireguard` endpoint.
 The selected API URL is passed in `X-WireGuard-Server`, and the API path in the
 `path` query parameter. `X-API-Token` and `Idempotency-Key` are forwarded only when
-needed. Tokens are never placed in URLs. The proxy preserves response status codes,
+needed. Only peer creation forwards `Idempotency-Key`. PSK preparation and removal
+accept no body; PSK activation accepts a JSON object containing only a
+`preparation_id` UUID. Tokens are never placed in URLs. The proxy preserves response status codes,
 JSON/text bodies and `Retry-After`/`Location`; it does not retry mutations.
 
 No API CORS configuration is required for this flow. A board hosted over HTTPS
@@ -238,7 +295,13 @@ the board's existing idempotency and operation tracking handle that case.
 
 ### Backend compatibility
 
-The board targets the documented versioned `/v1` API. Upgrade the backend and board
+The board targets [wireguard-api v0.11.0](https://github.com/ragnarok22/wireguard-api/releases/tag/v0.11.0).
+PSK management is available from `0.10.0`, and persistent peer statistics from
+`0.11.0`. Older nodes can omit `psk_enabled`; the board hides unsupported controls
+and skips per-peer statistics on older versions. Encrypted backup, restore and
+`doctor` remain local CLI operations on the node.
+
+Upgrade the backend and board
 together: the old `/health`, unversioned `/peers`, public-key URLs and partial-config
 contracts are incompatible. Peer detail, template and deletion URLs now use UUIDs.
 Existing saved server metadata remains usable; reconnect with the deployment token.
@@ -267,7 +330,7 @@ migration; the board does not migrate backend storage or server identity.
 ### Requirements
 
 - Node.js 24 LTS, matching CI and the native TypeScript operator scripts.
-- pnpm `11.25.0`, pinned in `package.json`.
+- pnpm `12.29.0`, pinned in `package.json`.
 - One or more `wireguard-api` instances to connect real servers. See the backend's
   README for deployment instructions.
 
@@ -465,7 +528,9 @@ The runner verifies deployment headers, liveness/readiness, authenticated server
 information, paginated inventory and text metrics. It creates one generated-key
 peer, validates its returned client configuration, replays exactly the same
 idempotency key/body, follows pending application and checks the peer is applied.
-It then revokes that exact newly created UUID and verifies its removal. Cleanup
+On supported nodes it creates the peer with PSK disabled, prepares and activates a
+PSK, checks both template placeholders, removes the PSK and verifies persistent
+statistics after sampling. It then revokes that exact UUID and verifies removal. Cleanup
 runs even when later assertions fail. An identity that existed in the initial
 inventory is never deleted. Polling honors `Retry-After`, with bounded deadlines;
 the test server must have at most 2,000 peers.

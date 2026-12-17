@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, ShieldCheck } from 'lucide-react'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
@@ -24,6 +24,8 @@ type PskDialogProps = {
 
 function usePskActions({ server, peer, onChanged }: PskDialogProps) {
   const client = useQueryClient()
+  const [saved, setSaved] = useState(false)
+  const [previousId, setPreviousId] = useState('')
   const refresh = () => {
     void client.invalidateQueries({
       queryKey: peerQueryKey(server, peer.id),
@@ -57,7 +59,28 @@ function usePskActions({ server, peer, onChanged }: PskDialogProps) {
       )
     },
   })
-  return { prepare, change, busy: prepare.isPending || change.isPending }
+  const busy = prepare.isPending || change.isPending
+  const canChange = peer.state === 'active' && peer.psk_enabled !== undefined
+  const id = pskPreparationSchema.shape.preparation_id.safeParse(
+    prepare.data?.preparation_id ?? previousId.trim(),
+  )
+  function updateId(value: string) {
+    setPreviousId(value)
+    setSaved(false)
+    change.reset()
+  }
+  return {
+    prepare,
+    change,
+    busy,
+    canChange,
+    disabled: busy || !canChange,
+    saved,
+    setSaved,
+    previousId,
+    updateId,
+    preparationId: id.data,
+  }
 }
 
 function PreparedProfile({
@@ -93,19 +116,87 @@ function PreparedProfile({
   )
 }
 
+function PskSetup({
+  address,
+  actions,
+}: {
+  address: string
+  actions: ReturnType<typeof usePskActions>
+}) {
+  const {
+    prepare,
+    previousId,
+    updateId,
+    disabled,
+    preparationId,
+    saved,
+    setSaved,
+  } = actions
+  return (
+    <>
+      {prepare.data ? (
+        <PreparedProfile prepared={prepare.data} address={address} />
+      ) : (
+        <>
+          <p>
+            Prepare a one-time client profile. The current tunnel keeps working
+            until you activate the key.
+          </p>
+          <Button
+            disabled={disabled || !!previousId.trim()}
+            onClick={() => prepare.mutate()}
+          >
+            {prepare.isPending ? <Spinner /> : <KeyRound />} Prepare PSK
+          </Button>
+          {prepare.error && (
+            <ErrorNotice message={errorMessage(prepare.error)} />
+          )}
+          <label className="field">
+            Already prepared? Enter the preparation ID
+            <input
+              value={previousId}
+              onChange={(event) => updateId(event.target.value)}
+              disabled={disabled}
+              autoComplete="off"
+              placeholder="Preparation UUID"
+            />
+            {previousId.trim() && !preparationId && (
+              <span className="field-error">Enter a valid UUID.</span>
+            )}
+            <span className="field-hint">
+              If you lost the one-time configuration, discard the preparation
+              and prepare another.
+            </span>
+          </label>
+        </>
+      )}
+      {preparationId && (
+        <>
+          <div className="notice">
+            Use a separate management connection. After activation, new
+            handshakes require the same PSK on the client.
+          </div>
+          <label className="psk-confirm">
+            <input
+              type="checkbox"
+              checked={saved}
+              disabled={disabled}
+              onChange={(event) => setSaved(event.target.checked)}
+            />
+            I saved the updated profile and am ready to switch.
+          </label>
+        </>
+      )}
+    </>
+  )
+}
+
 export function PskDialog(props: PskDialogProps) {
   const { server, peer, onBack, onClose } = props
-  const [saved, setSaved] = useState(false)
-  const [previousId, setPreviousId] = useState('')
   const [confirmRemoval, setConfirmRemoval] = useState(false)
-  const { prepare, change, busy } = usePskActions(props)
-  const prepared = prepare.data
-  const preparationId = prepared?.preparation_id ?? previousId.trim()
-  const validId =
-    pskPreparationSchema.shape.preparation_id.safeParse(preparationId).success
+  const actions = usePskActions(props)
+  const { change, busy, canChange, disabled, saved, preparationId } = actions
   const removal = peer.psk_enabled ? 'Disable PSK' : 'Discard preparation'
-  const canChange = peer.state === 'active' && peer.psk_enabled !== undefined
-  const disabled = busy || !canChange
   const setup = !confirmRemoval && !peer.psk_enabled
 
   return (
@@ -114,7 +205,7 @@ export function PskDialog(props: PskDialogProps) {
       description={`${peer.address}/32 · ${server.name}`}
       onClose={onClose}
       busy={busy}
-      wide={!!prepared && setup}
+      wide={!!actions.prepare.data && setup}
     >
       <div className="dialog-body">
         {!canChange && (
@@ -135,65 +226,7 @@ export function PskDialog(props: PskDialogProps) {
             </span>
           </div>
         ) : (
-          <>
-            {prepared ? (
-              <PreparedProfile prepared={prepared} address={peer.address} />
-            ) : (
-              <>
-                <p>
-                  Prepare a one-time client profile. The current tunnel keeps
-                  working until you activate the key.
-                </p>
-                <Button
-                  disabled={disabled || !!preparationId}
-                  onClick={() => prepare.mutate()}
-                >
-                  {prepare.isPending ? <Spinner /> : <KeyRound />} Prepare PSK
-                </Button>
-                {prepare.error && (
-                  <ErrorNotice message={errorMessage(prepare.error)} />
-                )}
-                <label className="field">
-                  Already prepared? Enter the preparation ID
-                  <input
-                    value={previousId}
-                    onChange={(event) => {
-                      setPreviousId(event.target.value)
-                      setSaved(false)
-                      change.reset()
-                    }}
-                    disabled={busy}
-                    autoComplete="off"
-                    placeholder="Preparation UUID"
-                  />
-                  {preparationId && !validId && (
-                    <span className="field-error">Enter a valid UUID.</span>
-                  )}
-                  <span className="field-hint">
-                    If you lost the one-time configuration, discard the
-                    preparation and prepare another.
-                  </span>
-                </label>
-              </>
-            )}
-            {validId && (
-              <>
-                <div className="notice">
-                  Use a separate management connection. After activation, new
-                  handshakes require the same PSK on the client.
-                </div>
-                <label className="psk-confirm">
-                  <input
-                    type="checkbox"
-                    checked={saved}
-                    disabled={busy}
-                    onChange={(event) => setSaved(event.target.checked)}
-                  />
-                  I saved the updated profile and am ready to switch.
-                </label>
-              </>
-            )}
-          </>
+          <PskSetup actions={actions} address={peer.address} />
         )}
         {change.error && <ErrorNotice message={errorMessage(change.error)} />}
         <div className="dialog-actions">
@@ -222,7 +255,7 @@ export function PskDialog(props: PskDialogProps) {
             {change.isPending && confirmRemoval && <Spinner />}
             {removal}
           </Button>
-          {setup && validId && (
+          {setup && preparationId && (
             <Button
               disabled={!saved || disabled}
               onClick={() => change.mutate(preparationId)}

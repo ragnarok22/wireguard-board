@@ -1,9 +1,17 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Download } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '@/components/ui/button'
-import { CopyButton } from '@/components/ui/feedback'
+import { CopyButton, Spinner } from '@/components/ui/feedback'
 import { downloadText } from '@/lib/client-config'
+
+// A failed QR chunk must never hide the one-time configuration.
+const ConfigQr = lazy(() =>
+  import('./config-qr').catch(() => ({
+    default: () => (
+      <span>QR unavailable. Download or copy the configuration.</span>
+    ),
+  })),
+)
 
 export function ClientConfiguration({
   config,
@@ -16,20 +24,18 @@ export function ClientConfiguration({
   ready?: boolean
   children?: ReactNode
 }) {
-  const showQr = ready && !/<YOUR_(?:PRIVATE|PRESHARED)_KEY>/.test(config)
+  const showQr =
+    ready &&
+    !/<YOUR_(?:PRIVATE|PRESHARED)_KEY>/.test(config) &&
+    new TextEncoder().encode(config).length <= 2048
   return (
     <>
       <div className={`config-preview ${showQr ? '' : 'config-pending'}`}>
         {showQr && (
           <div className="qr-panel">
-            <QRCodeSVG
-              value={config}
-              size={176}
-              marginSize={2}
-              level="M"
-              title="WireGuard client configuration"
-            />
-            <span>Scan with the WireGuard app</span>
+            <Suspense fallback={<Spinner />}>
+              <ConfigQr config={config} />
+            </Suspense>
           </div>
         )}
         <pre tabIndex={0}>{config}</pre>

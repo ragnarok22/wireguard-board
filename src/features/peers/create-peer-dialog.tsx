@@ -138,7 +138,9 @@ export function CreatePeerDialog({
               <summary>Advanced options</summary>
               <div className="advanced-fields">
                 <label className="field">
-                  Public key <span className="optional">optional</span>
+                  <span>
+                    Public key <span className="optional">optional</span>
+                  </span>
                   <input
                     value={publicKey}
                     onChange={(event) => setPublicKey(event.target.value)}
@@ -168,7 +170,9 @@ export function CreatePeerDialog({
                   </label>
                 )}
                 <label className="field">
-                  VPN address <span className="optional">optional</span>
+                  <span>
+                    VPN address <span className="optional">optional</span>
+                  </span>
                   <input
                     value={address}
                     onChange={(event) => setAddress(event.target.value)}
