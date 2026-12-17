@@ -1,0 +1,115 @@
+<!doctype html>
+<!--
+  Source of public/og-image.png (1200×630). Regenerate after a brand change:
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+    --hide-scrollbars --window-size=1200,630 --screenshot=public/og-image.png \
+    "file://$PWD/scripts/og-image.html"
+  then: magick public/og-image.png -strip -depth 8 public/og-image.png
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Geist;
+        src: url('../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2')
+          format('woff2');
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: 'Geist Mono';
+        src: url('../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2')
+          format('woff2');
+        font-weight: 100 900;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      body {
+        box-sizing: border-box;
+        padding: 72px 80px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background: #0b0f0e;
+        color: #e6ece9;
+        font-family: Geist, sans-serif;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        font-size: 30px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .brand span {
+        color: #8f9c97;
+        font-weight: 500;
+      }
+      .mark {
+        width: 64px;
+        height: 64px;
+      }
+      h1 {
+        margin: 0;
+        max-width: 900px;
+        font-size: 76px;
+        line-height: 1.04;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+      }
+      h1 em {
+        font-style: normal;
+        color: #46c08a;
+      }
+      .meta {
+        display: flex;
+        gap: 14px;
+        font-family: 'Geist Mono', monospace;
+        font-size: 22px;
+        color: #8f9c97;
+      }
+      .pill {
+        padding: 10px 18px;
+        border-radius: 999px;
+        border: 1px solid #232b28;
+        background: #131917;
+      }
+      .pill b {
+        color: #46c08a;
+        font-weight: 500;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="16" fill="#46C08A" />
+        <g
+          fill="none"
+          stroke="#04210F"
+          stroke-width="3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="25" y="12" width="14" height="13" rx="3" />
+          <rect x="10" y="39" width="14" height="13" rx="3" />
+          <rect x="40" y="39" width="14" height="13" rx="3" />
+          <path d="M32 25v8H17v6m15-6h15v6" />
+        </g>
+      </svg>
+      <div>WireGuard <span>Board</span></div>
+    </div>
+    <h1>One board for all your <em>WireGuard</em> servers.</h1>
+    <div class="meta">
+      <span class="pill"><b>●</b> Peers</span>
+      <span class="pill">Configs &amp; QR codes</span>
+      <span class="pill">Traffic &amp; health</span>
+    </div>
+  </body>
+</html>

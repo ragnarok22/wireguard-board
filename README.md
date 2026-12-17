@@ -434,6 +434,16 @@ adding a new destination does not require redeploying. Production and preview
 deployments call their own same-origin proxy, so API CORS origins do not need to
 change between deployments.
 
+The build adds the canonical URL, Open Graph and Twitter tags, structured data,
+`robots.txt` and `sitemap.xml` for the board's public address
+(`server/site-metadata.ts`). Set `SITE_URL` (for example
+`https://board.example.com`) to choose that address; on Vercel it defaults to the
+project's production domain, and without either the absolute-URL tags and the
+sitemap are left out. Preview deployments are built with `noindex` and a
+`robots.txt` that disallows crawling. `og-image.png` is rendered from
+`scripts/og-image.html`; the command is in that file. Hashed files under
+`/assets/` are served with a one-year immutable `Cache-Control`.
+
 Publish the native rate-limit rule below for each Vercel project. Protected preview
 deployments require a Deployment Protection bypass secret for automated smoke
 requests; ordinary public production deployments do not.
