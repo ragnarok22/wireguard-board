@@ -1618,9 +1618,6 @@ pre {
     max-height: 250px;
     overflow-y: auto;
   }
-  .dialog-actions {
-    flex-wrap: wrap;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

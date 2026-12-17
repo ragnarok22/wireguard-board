@@ -1,10 +1,5 @@
 import { useState } from 'react'
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type UseQueryResult,
-} from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileCode2, KeyRound, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -38,9 +33,9 @@ export function PeerDetailsDialog({
   onDeleted: (message: string) => void
 }) {
   const client = useQueryClient()
-  const [showConfig, setShowConfig] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [managePsk, setManagePsk] = useState(false)
+  const [view, setView] = useState<'details' | 'template' | 'delete' | 'psk'>(
+    'details',
+  )
   const [pskNotice, setPskNotice] = useState('')
   const pending = usePendingPsks(server).find(({ id }) => id === peer.id)
   const detail = useQuery({
@@ -50,17 +45,6 @@ export function PeerDetailsDialog({
     refetchInterval: 15_000,
   })
   const data = detail.data ?? peer
-  const config = useQuery({
-    queryKey: [
-      ...serverQueryKey(server),
-      'config-template',
-      peer.id,
-      data.psk_enabled,
-    ],
-    queryFn: ({ signal }) => api.peerConfig(server, peer.id, signal),
-    enabled: showConfig && !confirmDelete && !managePsk,
-    gcTime: 0,
-  })
   const deletion = useMutation({
     mutationFn: () => api.deletePeer(server, peer.id),
     retry: false,
@@ -82,29 +66,29 @@ export function PeerDetailsDialog({
       onClose()
     },
   })
-  if (managePsk)
+  if (view === 'psk')
     return (
       <PskDialog
         server={server}
         peer={data}
-        onBack={() => setManagePsk(false)}
+        onBack={() => setView('details')}
         onClose={onClose}
         onChanged={(message) => {
           setPskNotice(message)
-          setManagePsk(false)
+          setView('details')
         }}
       />
     )
   return (
     <Dialog
-      title={confirmDelete ? 'Delete this peer?' : 'Peer details'}
+      title={view === 'delete' ? 'Delete this peer?' : 'Peer details'}
       description={`${shortKey(peer.public_key)} · ${server.name}`}
       onClose={onClose}
       busy={deletion.isPending}
-      wide={!confirmDelete}
+      wide={view !== 'delete'}
     >
       <div className="dialog-body">
-        {confirmDelete ? (
+        {view === 'delete' ? (
           <>
             <div className="notice notice-error">
               <Trash2 size={18} />
@@ -122,7 +106,10 @@ export function PeerDetailsDialog({
               <Button
                 variant="outline"
                 disabled={deletion.isPending}
-                onClick={() => setConfirmDelete(false)}
+                onClick={() => {
+                  deletion.reset()
+                  setView('details')
+                }}
               >
                 Cancel
               </Button>
@@ -163,9 +150,8 @@ export function PeerDetailsDialog({
               pending={pending}
               loaded={detail.isSuccess}
               onManage={() => {
-                setShowConfig(false)
                 setPskNotice('')
-                setManagePsk(true)
+                setView('psk')
               }}
             />
             {pskNotice && (
@@ -198,19 +184,16 @@ export function PeerDetailsDialog({
               <code className="full-key">{data.public_key}</code>
               <CopyButton text={data.public_key} label="Copy public key" />
             </div>
-            {showConfig ? (
-              <PeerConfigTemplate config={config} />
+            {view === 'template' ? (
+              <PeerConfigTemplate server={server} peer={data} />
             ) : (
-              <Button variant="outline" onClick={() => setShowConfig(true)}>
+              <Button variant="outline" onClick={() => setView('template')}>
                 <FileCode2 />
                 View config template
               </Button>
             )}
             <div className="dialog-actions">
-              <Button
-                variant="destructive"
-                onClick={() => setConfirmDelete(true)}
-              >
+              <Button variant="destructive" onClick={() => setView('delete')}>
                 <Trash2 />
                 Delete peer
               </Button>
@@ -314,10 +297,22 @@ function PeerObservationDetails({ peer: data }: { peer: Peer }) {
 }
 
 function PeerConfigTemplate({
-  config,
+  server,
+  peer,
 }: {
-  config: UseQueryResult<Awaited<ReturnType<typeof api.peerConfig>>>
+  server: ServerConnection
+  peer: Peer
 }) {
+  const config = useQuery({
+    queryKey: [
+      ...serverQueryKey(server),
+      'config-template',
+      peer.id,
+      peer.psk_enabled,
+    ],
+    queryFn: ({ signal }) => api.peerConfig(server, peer.id, signal),
+    gcTime: 0,
+  })
   return (
     <div className="config-template">
       <div className="notice">

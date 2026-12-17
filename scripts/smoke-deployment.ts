@@ -3,15 +3,24 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { z } from 'zod'
 import {
+  configTemplateSchema,
   createdPeerSchema,
   livenessSchema,
   normalizeApiUrl,
   operationSchema,
   peerSchema,
+  peerStatsSchema,
   peersSchema,
+  pskPeerSchema,
+  pskPreparationSchema,
   readinessSchema,
   serverInfoSchema,
 } from '../src/lib/api-types.ts'
+import {
+  apiCapabilities,
+  matchesPskChange,
+  retryDelay,
+} from '../src/lib/api-protocol.ts'
 import { securityHeaders } from '../server/security-headers.ts'
 
 export type SmokeConfig = {
@@ -82,15 +91,6 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
   if (!result.success)
     throw new Error(`${label} returned an invalid API contract.`)
   return result.data
-}
-
-function retryDelay(response: Response): number {
-  const raw = response.headers.get('Retry-After')
-  if (!raw) return 5000
-  const milliseconds = /^\d+$/.test(raw)
-    ? Number(raw) * 1000
-    : Date.parse(raw) - Date.now()
-  return Number.isFinite(milliseconds) ? Math.max(1000, milliseconds) : 5000
 }
 
 export async function runDeploymentSmoke(
@@ -213,6 +213,83 @@ export async function runDeploymentSmoke(
     )
   }
 
+  async function verifyPsk(peerId: string) {
+    const path = `/v1/peers/${peerId}`
+    const { preparation_id } = parse(
+      pskPreparationSchema,
+      (await json(`${path}/psk/prepare`, 'PSK preparation', { method: 'POST' }))
+        .body,
+      'PSK preparation',
+    )
+    for (const enabled of [true, false]) {
+      const label = enabled ? 'PSK activation' : 'PSK removal'
+      let result = await json(
+        `${path}/psk`,
+        label,
+        enabled
+          ? { method: 'PUT', body: JSON.stringify({ preparation_id }) }
+          : { method: 'DELETE' },
+      )
+      let peer = parse(pskPeerSchema, result.body, label)
+      if (
+        result.response.status !== (peer.applied ? 200 : 202) ||
+        !matchesPskChange(peer, peerId, enabled)
+      )
+        throw new Error(`${label} returned an unexpected peer or status.`)
+      for (let attempt = 0; !peer.applied && attempt < 120; attempt++) {
+        await wait(
+          Math.min(
+            retryDelay(result.response),
+            Math.max(0, deadline - Date.now()),
+          ),
+        )
+        result = await json(path, label)
+        peer = parse(pskPeerSchema, result.body, label)
+      }
+      if (!peer.applied || !matchesPskChange(peer, peerId, enabled))
+        throw new Error(`${label} could not be verified in WireGuard.`)
+      if (enabled) {
+        const { config } = parse(
+          configTemplateSchema,
+          (await json(`${path}/config-template`, 'PSK template')).body,
+          'PSK template',
+        )
+        if (
+          !config.includes('PrivateKey = <YOUR_PRIVATE_KEY>') ||
+          !config.includes('PresharedKey = <YOUR_PRESHARED_KEY>')
+        )
+          throw new Error('The PSK template is missing its key placeholders.')
+      }
+    }
+    progress('PSK preparation, activation, template and removal verified.')
+  }
+
+  async function verifyUsage(peerId: string) {
+    const label = 'Peer statistics'
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await json(
+          `/v1/peers/${peerId}/stats?activity_window_seconds=180`,
+          label,
+        )
+        parse(peerStatsSchema, result.body, label)
+        progress('Persistent peer statistics verified.')
+        return
+      } catch (error) {
+        // The first successful sample can arrive after peer application.
+        if (
+          !(error instanceof SmokeHttpError) ||
+          error.status !== 503 ||
+          attempt >= 24
+        )
+          throw error
+        await wait(
+          Math.min(error.retryAfterMs, Math.max(0, deadline - Date.now())),
+        )
+      }
+    }
+  }
+
   async function revoke(peerId: string) {
     const until = Date.now() + timeoutMs
     let response: Response | undefined
@@ -297,7 +374,12 @@ export async function runDeploymentSmoke(
       throw new Error('The deployed board is missing HSTS.')
     progress('Deployed frontend and security headers verified.')
 
-    parse(livenessSchema, (await json('/livez', 'Liveness')).body, 'Liveness')
+    const live = parse(
+      livenessSchema,
+      (await json('/livez', 'Liveness')).body,
+      'Liveness',
+    )
+    const capabilities = apiCapabilities(live.version)
     const ready = parse(
       readinessSchema,
       (await json('/readyz', 'Readiness')).body,
@@ -328,7 +410,10 @@ export async function runDeploymentSmoke(
     const init: RequestInit = {
       method: 'POST',
       headers: { 'Idempotency-Key': requestKey },
-      body: '{"key_mode":"generated"}',
+      body: JSON.stringify({
+        key_mode: 'generated',
+        use_psk: capabilities.psk ? false : undefined,
+      }),
     }
     creationAttempted = true
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -425,6 +510,12 @@ export async function runDeploymentSmoke(
     progress(
       'Peer listing, operation completion and WireGuard application verified.',
     )
+    if (capabilities.psk) {
+      if (applied.psk_enabled !== false)
+        throw new Error('The disposable peer did not honor use_psk: false.')
+      await verifyPsk(cleanupId)
+    }
+    if (capabilities.peerStats) await verifyUsage(cleanupId)
   } catch (error) {
     failure = error
   } finally {

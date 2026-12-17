@@ -7,26 +7,23 @@ import { Dialog } from '@/components/ui/dialog'
 import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { peerQueryKey, recordPskChange } from '@/hooks/use-operations'
 import { api, errorMessage } from '@/lib/api-client'
-import type { Peer, ServerConnection } from '@/lib/api-types'
+import {
+  pskPreparationSchema,
+  type Peer,
+  type ServerConnection,
+} from '@/lib/api-types'
 import { ClientConfiguration } from './client-configuration'
 
-export function PskDialog({
-  server,
-  peer,
-  onBack,
-  onClose,
-  onChanged,
-}: {
+type PskDialogProps = {
   server: ServerConnection
   peer: Peer
   onBack: () => void
   onClose: () => void
   onChanged: (message: string) => void
-}) {
+}
+
+function usePskActions({ server, peer, onChanged }: PskDialogProps) {
   const client = useQueryClient()
-  const [saved, setSaved] = useState(false)
-  const [previousId, setPreviousId] = useState('')
-  const [confirmRemoval, setConfirmRemoval] = useState(false)
   const refresh = () => {
     void client.invalidateQueries({
       queryKey: peerQueryKey(server, peer.id),
@@ -60,12 +57,56 @@ export function PskDialog({
       )
     },
   })
-  const busy = prepare.isPending || change.isPending
+  return { prepare, change, busy: prepare.isPending || change.isPending }
+}
+
+function PreparedProfile({
+  prepared,
+  address,
+}: {
+  prepared: z.infer<typeof pskPreparationSchema>
+  address: string
+}) {
+  return (
+    <>
+      <div className="notice">
+        <KeyRound size={18} />
+        <span>
+          Save this one-time configuration and its preparation ID before
+          leaving. Replace &lt;YOUR_PRIVATE_KEY&gt; locally, or add the
+          PresharedKey line to the existing client’s [Peer] section.
+        </span>
+      </div>
+      <ClientConfiguration
+        config={prepared.client_config}
+        filename={`peer-${address}-psk.conf`}
+      />
+      <div className="field">
+        Preparation ID
+        <code className="full-key">{prepared.preparation_id}</code>
+        <CopyButton
+          text={prepared.preparation_id}
+          label="Copy preparation ID"
+        />
+      </div>
+    </>
+  )
+}
+
+export function PskDialog(props: PskDialogProps) {
+  const { server, peer, onBack, onClose } = props
+  const [saved, setSaved] = useState(false)
+  const [previousId, setPreviousId] = useState('')
+  const [confirmRemoval, setConfirmRemoval] = useState(false)
+  const { prepare, change, busy } = usePskActions(props)
   const prepared = prepare.data
   const preparationId = prepared?.preparation_id ?? previousId.trim()
-  const validId = z.uuid().safeParse(preparationId).success
+  const validId =
+    pskPreparationSchema.shape.preparation_id.safeParse(preparationId).success
   const removal = peer.psk_enabled ? 'Disable PSK' : 'Discard preparation'
   const canChange = peer.state === 'active' && peer.psk_enabled !== undefined
+  const disabled = busy || !canChange
+  const setup = !confirmRemoval && !peer.psk_enabled
 
   return (
     <Dialog
@@ -73,7 +114,7 @@ export function PskDialog({
       description={`${peer.address}/32 · ${server.name}`}
       onClose={onClose}
       busy={busy}
-      wide={!!prepared && !confirmRemoval}
+      wide={!!prepared && setup}
     >
       <div className="dialog-body">
         {!canChange && (
@@ -96,29 +137,7 @@ export function PskDialog({
         ) : (
           <>
             {prepared ? (
-              <>
-                <div className="notice">
-                  <KeyRound size={18} />
-                  <span>
-                    Save this one-time configuration and its preparation ID
-                    before leaving. Replace &lt;YOUR_PRIVATE_KEY&gt; locally, or
-                    add the PresharedKey line to the existing client’s [Peer]
-                    section.
-                  </span>
-                </div>
-                <ClientConfiguration
-                  config={prepared.client_config}
-                  filename={`peer-${peer.address}-psk.conf`}
-                />
-                <div className="field">
-                  Preparation ID
-                  <code className="full-key">{preparationId}</code>
-                  <CopyButton
-                    text={preparationId}
-                    label="Copy preparation ID"
-                  />
-                </div>
-              </>
+              <PreparedProfile prepared={prepared} address={peer.address} />
             ) : (
               <>
                 <p>
@@ -126,7 +145,7 @@ export function PskDialog({
                   working until you activate the key.
                 </p>
                 <Button
-                  disabled={busy || !canChange || !!preparationId}
+                  disabled={disabled || !!preparationId}
                   onClick={() => prepare.mutate()}
                 >
                   {prepare.isPending ? <Spinner /> : <KeyRound />} Prepare PSK
@@ -191,7 +210,7 @@ export function PskDialog({
           </Button>
           <Button
             variant="destructive"
-            disabled={busy || !canChange}
+            disabled={disabled}
             onClick={() => {
               if (confirmRemoval) change.mutate(null)
               else {
@@ -203,9 +222,9 @@ export function PskDialog({
             {change.isPending && confirmRemoval && <Spinner />}
             {removal}
           </Button>
-          {!confirmRemoval && !peer.psk_enabled && validId && (
+          {setup && validId && (
             <Button
-              disabled={!saved || !canChange || busy}
+              disabled={!saved || disabled}
               onClick={() => change.mutate(preparationId)}
             >
               {change.isPending ? <Spinner /> : <ShieldCheck />} Activate PSK

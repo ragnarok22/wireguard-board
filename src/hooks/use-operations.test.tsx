@@ -6,9 +6,12 @@ import {
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { operation, server, jsonResponse } from '@/test/api-fixtures'
+import { operation, peer, server, jsonResponse } from '@/test/api-fixtures'
 import { serverQueryKey } from '@/lib/api-client'
 import {
+  recordPskChange,
+  usePendingPsks,
+  usePskProgress,
   trackOperation,
   useOperation,
   useTrackedOperations,
@@ -36,6 +39,47 @@ afterEach(() => {
 })
 
 describe('durable operation tracking', () => {
+  it('keeps pending PSK changes session-local and checks removal on the advertised interval until verified', async () => {
+    vi.useFakeTimers()
+    focusManager.setFocused(true)
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ ...peer, applied: false }))
+      .mockResolvedValueOnce(jsonResponse(peer))
+    vi.stubGlobal('fetch', mock)
+    const { client, wrapper } = setup()
+    const change = {
+      peer: { ...peer, psk_enabled: false, applied: false },
+      retryAfterMs: 7000,
+    }
+    await recordPskChange(client, server, change)
+    await recordPskChange(client, server, change)
+    const tracked = renderHook(({ selected }) => usePendingPsks(selected), {
+      wrapper,
+      initialProps: { selected: server },
+    })
+    expect(tracked.result.current).toHaveLength(1)
+    const item = tracked.result.current[0]
+    tracked.rerender({ selected: { ...server, session: 'other' } })
+    expect(tracked.result.current).toEqual([])
+    tracked.rerender({ selected: server })
+    const polling = renderHook(() => usePskProgress(server, item), { wrapper })
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    await advance(6999)
+    expect(mock).not.toHaveBeenCalled()
+    await advance(2)
+    expect(mock).toHaveBeenCalledOnce()
+    expect(tracked.result.current).toEqual([item])
+    await advance(7001)
+    expect(mock).toHaveBeenCalledTimes(2)
+    expect(tracked.result.current).toEqual([])
+    polling.unmount()
+    tracked.unmount()
+    client.clear()
+  })
   it('honors Retry-After, polls at the new interval and stops after completion', async () => {
     vi.useFakeTimers()
     focusManager.setFocused(true)

@@ -12,6 +12,9 @@ import {
   live,
   operation,
   peer,
+  peerStats,
+  preparation,
+  presharedKey,
   serverInfo,
 } from '../src/test/api-fixtures.ts'
 
@@ -27,6 +30,14 @@ const json = (body: unknown, status = 200, extra = {}) =>
     headers: { 'Content-Type': 'application/json', ...extra },
   })
 
+const peerPath = `/v1/peers/${peer.id}`
+function isCleanup([input, options]: Parameters<typeof fetch>) {
+  return (
+    options?.method === 'DELETE' &&
+    new URL(String(input)).searchParams.get('path') === peerPath
+  )
+}
+
 function fixture(
   options: {
     fail?:
@@ -38,13 +49,18 @@ function fixture(
       | 'metrics'
       | 'contract'
       | 'network'
+      | 'activation'
+      | 'stats'
     preexisting?: boolean
     pending?: boolean
+    version?: string
   } = {},
 ) {
   let created = false
   let deleted = false
   let postCount = 0
+  let enabled = false
+  let sampled = false
   const deleteOperation = {
     ...operation,
     id: 'f5df978a-5c11-4d17-b425-4aeb2c349cb8',
@@ -78,7 +94,8 @@ function fixture(
         config.apiToken,
       )
     else expect(new Headers(init?.headers).has('X-API-Token')).toBe(false)
-    if (path === '/livez') return json(live)
+    if (path === '/livez')
+      return json({ ...live, version: options.version ?? '0.11.0' })
     if (path === '/readyz') return json(health)
     if (path === '/v1/server') return json(serverInfo)
     if (path === '/metrics')
@@ -86,6 +103,47 @@ function fixture(
         options.fail === 'metrics' ? 'not-metrics' : 'wireguard_available 1\n',
         { headers: { 'Content-Type': 'text/plain' } },
       )
+    if (path === `${peerPath}/psk/prepare`) {
+      expect(init?.method).toBe('POST')
+      expect(init?.body).toBeUndefined()
+      expect(new Headers(init?.headers).has('Idempotency-Key')).toBe(false)
+      return json(preparation)
+    }
+    if (path === `${peerPath}/psk`) {
+      enabled = init?.method === 'PUT'
+      if (enabled)
+        expect(JSON.parse(String(init?.body))).toEqual({
+          preparation_id: preparation.preparation_id,
+        })
+      else expect(init?.method).toBe('DELETE')
+      return json(
+        {
+          ...peer,
+          applied: !options.pending,
+          psk_enabled: options.fail === 'activation' ? !enabled : enabled,
+        },
+        options.pending ? 202 : 200,
+        { 'Retry-After': '3' },
+      )
+    }
+    if (path === `${peerPath}/config-template`)
+      return json({
+        config: preparation.client_config.replace(
+          presharedKey,
+          '<YOUR_PRESHARED_KEY>',
+        ),
+      })
+    if (path === `${peerPath}/stats?activity_window_seconds=180`) {
+      if (options.pending && !sampled) {
+        sampled = true
+        return json({}, 503, { 'Retry-After': '2' })
+      }
+      return json(
+        options.fail === 'stats'
+          ? { ...peerStats, rx_bytes_total: -1 }
+          : peerStats,
+      )
+    }
     if (init?.method === 'DELETE') {
       expect(path).toBe(`/v1/peers/${peer.id}`)
       if (options.fail === 'cleanup') return json({}, 503)
@@ -142,7 +200,7 @@ function fixture(
         ? json({}, 404)
         : options.fail === 'inspection'
           ? json({}, 500)
-          : json(peer)
+          : json({ ...peer, psk_enabled: enabled })
     throw new Error('Unexpected smoke route')
   })
   return fetchMock
@@ -154,16 +212,14 @@ describe('deployed smoke workflow', () => {
     let firstDelete = true
     const fetchMock = vi.fn<typeof fetch>(async (input, options) => {
       const result = await base(input, options)
-      if (options?.method === 'DELETE' && firstDelete) {
+      if (isCleanup([input, options]) && firstDelete) {
         firstDelete = false
         throw new Error(config.apiToken)
       }
       return result
     })
     await runDeploymentSmoke(config, { fetch: fetchMock, wait: async () => {} })
-    const deletes = fetchMock.mock.calls.filter(
-      ([, options]) => options?.method === 'DELETE',
-    )
+    const deletes = fetchMock.mock.calls.filter(isCleanup)
     expect(deletes).toHaveLength(2)
     expect(String(deletes[0][0])).toBe(String(deletes[1][0]))
   })
@@ -175,18 +231,28 @@ describe('deployed smoke workflow', () => {
       wait: async () => {},
       onProgress: progress,
     })
-    const mutations = fetchMock.mock.calls.filter(([, options]) =>
-      ['POST', 'DELETE'].includes(options?.method ?? 'GET'),
+    const mutations = fetchMock.mock.calls.filter(
+      ([, options]) => !!options?.method,
     )
     expect(mutations.map(([, options]) => options?.method)).toEqual([
       'POST',
       'POST',
+      'POST',
+      'PUT',
+      'DELETE',
       'DELETE',
     ])
     expect(new Headers(mutations[0][1]?.headers).get('Idempotency-Key')).toBe(
       new Headers(mutations[1][1]?.headers).get('Idempotency-Key'),
     )
     expect(mutations[0][1]?.body).toBe(mutations[1][1]?.body)
+    expect(JSON.parse(String(mutations[0][1]?.body))).toEqual({
+      key_mode: 'generated',
+      use_psk: false,
+    })
+    expect(progress).toHaveBeenCalledWith(
+      'Persistent peer statistics verified.',
+    )
     expect(progress).toHaveBeenCalledWith(
       'Disposable peer revoked and removal verified.',
     )
@@ -196,15 +262,33 @@ describe('deployed smoke workflow', () => {
       config.bypassSecret!,
       createdPeer.private_key!,
       createdPeer.client_config!,
+      presharedKey,
+      preparation.preparation_id,
     ])
       expect(messages).not.toContain(secret)
   })
-  it('follows accepted creation and revocation using the upstream retry interval', async () => {
+  it('retains the original smoke workflow on nodes without PSK or usage support', async () => {
+    const fetchMock = fixture({ version: '0.9.0' })
+    await runDeploymentSmoke(config, { fetch: fetchMock })
+    const writes = fetchMock.mock.calls.filter(([, init]) => !!init?.method)
+    expect(writes.map(([, init]) => init?.method)).toEqual([
+      'POST',
+      'POST',
+      'DELETE',
+    ])
+    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+      key_mode: 'generated',
+    })
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes('stats')),
+    ).toBe(false)
+  })
+  it('follows accepted creation, PSK changes, warm-up and revocation using the upstream retry interval', async () => {
     const wait = vi.fn<(milliseconds: number) => Promise<void>>(async () => {})
     const fetchMock = fixture({ pending: true })
     await runDeploymentSmoke(config, { fetch: fetchMock, wait })
     expect(wait.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([
-      7000, 7000,
+      7000, 3000, 3000, 2000, 7000,
     ])
     expect(
       fetchMock.mock.calls.some(([input]) =>
@@ -212,18 +296,21 @@ describe('deployed smoke workflow', () => {
       ),
     ).toBe(true)
   })
-  it.each(['configuration', 'replay', 'inspection', 'contract'] as const)(
+  it.each([
+    'configuration',
+    'replay',
+    'inspection',
+    'contract',
+    'activation',
+    'stats',
+  ] as const)(
     'cleans up a newly created peer after a %s failure',
     async (fail) => {
       const fetchMock = fixture({ fail })
       await expect(
         runDeploymentSmoke(config, { fetch: fetchMock, wait: async () => {} }),
       ).rejects.toThrow()
-      expect(
-        fetchMock.mock.calls.filter(
-          ([, options]) => options?.method === 'DELETE',
-        ),
-      ).toHaveLength(1)
+      expect(fetchMock.mock.calls.filter(isCleanup)).toHaveLength(1)
     },
   )
   it('never deletes an identity that existed before the smoke run', async () => {
@@ -260,11 +347,7 @@ describe('deployed smoke workflow', () => {
     }
     expect(failure).toContain('one-time client configuration')
     expect(failure).not.toContain(config.apiToken)
-    expect(
-      fetchMock.mock.calls.filter(
-        ([, options]) => options?.method === 'DELETE',
-      ),
-    ).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(isCleanup)).toHaveLength(1)
     const posts = fetchMock.mock.calls.filter(
       ([, options]) => options?.method === 'POST',
     )
@@ -277,11 +360,7 @@ describe('deployed smoke workflow', () => {
     await expect(
       runDeploymentSmoke(config, { fetch: fetchMock, wait: async () => {} }),
     ).rejects.toThrow(`Cleanup failed for disposable peer ${peer.id}`)
-    expect(
-      fetchMock.mock.calls.filter(
-        ([, options]) => options?.method === 'DELETE',
-      ),
-    ).toHaveLength(3)
+    expect(fetchMock.mock.calls.filter(isCleanup)).toHaveLength(3)
   })
   it('requires configuration without exposing credentials in validation errors', () => {
     expect(() => smokeConfig({})).toThrow(

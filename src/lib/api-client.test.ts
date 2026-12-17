@@ -8,12 +8,90 @@ import {
   live,
   operation,
   peer,
+  peerStats,
+  preparation,
   server,
   serverInfo,
   configTemplate,
 } from '@/test/api-fixtures'
 
 describe('versioned API contract', () => {
+  it.each([
+    ['address_pool_exhausted', 'address pool is full'],
+    ['address_already_reserved', 'automatic allocation'],
+    ['public_key_already_exists', 'different key'],
+    ['idempotency_key_mismatch', 'different request'],
+    ['idempotency_peer_revoked', 'new request key'],
+    ['peer_not_active', 'Only active peers'],
+    ['psk_already_enabled', 'already has a PSK'],
+    ['psk_change_pending', 'Wait for WireGuard'],
+  ])(
+    'uses %s for recovery advice independently of detail wording',
+    async (code, advice) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(jsonResponse({ code, detail: 'Conflict' }, 409)),
+      )
+      const request =
+        code.startsWith('psk_') || code === 'peer_not_active'
+          ? api.preparePsk(server, peer.id)
+          : api.createPeer(server, { key_mode: 'generated' }, 'key')
+      await expect(request).rejects.toMatchObject({
+        status: 409,
+        code,
+        message: expect.stringContaining(advice),
+      })
+    },
+  )
+  it.each([
+    [200, { ...peer, id: operation.id, psk_enabled: true }],
+    [200, { ...peer, psk_enabled: true, applied: false }],
+    [202, { ...peer, psk_enabled: true }],
+    [200, peer],
+    [201, { ...peer, psk_enabled: true }],
+  ] as const)(
+    'rejects inconsistent PSK confirmation (HTTP %s)',
+    async (status, body) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse(body, status)),
+      )
+      await expect(
+        api.activatePsk(server, peer.id, preparation.preparation_id),
+      ).rejects.toThrow('Unexpected PSK response')
+    },
+  )
+  it('rejects an incomplete preparation and a mismatched peer during polling', async () => {
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ ...preparation, client_config: configTemplate }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ ...peer, id: operation.id }))
+    vi.stubGlobal('fetch', mock)
+    await expect(api.preparePsk(server, peer.id)).rejects.toThrow(
+      'unexpected response',
+    )
+    await expect(api.peer(server, peer.id)).rejects.toThrow('different peer')
+  })
+  it('retains the node’s default window and distinguishes missing activity from invalid totals', async () => {
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ ...peerStats, last_seen_at: null }))
+      .mockResolvedValueOnce(
+        jsonResponse({ ...peerStats, rx_bytes_total: 1.5 }),
+      )
+    vi.stubGlobal('fetch', mock)
+    await expect(api.peerStats(server, peer.id)).resolves.toMatchObject({
+      last_seen_at: null,
+    })
+    expect(mock.mock.calls[0][0]).toBe(proxyUrl(`/v1/peers/${peer.id}/stats`))
+    await expect(api.peerStats(server, peer.id)).rejects.toThrow(
+      'unexpected response',
+    )
+  })
   it('shows a useful cooldown message for an edge 429 without a JSON body', async () => {
     vi.stubGlobal(
       'fetch',
