@@ -19,32 +19,23 @@ import {
 import { PeerUsage } from './peer-usage'
 import { PskDialog } from './psk-dialog'
 
-export function PeerDetailsDialog({
-  server,
-  peer,
-  supportsStats = true,
-  onClose,
-  onDeleted,
-}: {
+type PeerDialogProps = {
   server: ServerConnection
   peer: Peer
   supportsStats?: boolean
   onClose: () => void
   onDeleted: (message: string) => void
-}) {
+}
+
+function DeletePeerDialog({
+  server,
+  peer,
+  supportsStats,
+  onClose,
+  onDeleted,
+  onCancel,
+}: PeerDialogProps & { onCancel: () => void }) {
   const client = useQueryClient()
-  const [view, setView] = useState<'details' | 'template' | 'delete' | 'psk'>(
-    'details',
-  )
-  const [pskNotice, setPskNotice] = useState('')
-  const pending = usePendingPsks(server).find(({ id }) => id === peer.id)
-  const detail = useQuery({
-    queryKey: peerQueryKey(server, peer.id),
-    queryFn: ({ signal }) => api.peer(server, peer.id, signal),
-    enabled: !pending,
-    refetchInterval: 15_000,
-  })
-  const data = detail.data ?? peer
   const deletion = useMutation({
     mutationFn: () => api.deletePeer(server, peer.id),
     retry: false,
@@ -66,6 +57,71 @@ export function PeerDetailsDialog({
       onClose()
     },
   })
+  return (
+    <Dialog
+      title="Delete this peer?"
+      description={`${shortKey(peer.public_key)} · ${server.name}`}
+      onClose={onClose}
+      busy={deletion.isPending}
+    >
+      <div className="dialog-body">
+        <div className="notice notice-error">
+          <Trash2 size={18} />
+          <span>
+            This removes <strong>{peer.address}</strong> from{' '}
+            <strong>{server.name}</strong>. The device will lose VPN access.
+            {supportsStats &&
+              ' Confirmed revocation also deletes its persistent traffic totals.'}
+          </span>
+        </div>
+        {deletion.error && (
+          <ErrorNotice message={errorMessage(deletion.error)} />
+        )}
+        <div className="dialog-actions">
+          <Button
+            variant="outline"
+            disabled={deletion.isPending}
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={deletion.isPending}
+            onClick={() => deletion.mutate()}
+          >
+            {deletion.isPending ? <Spinner /> : <Trash2 />}
+            {deletion.isPending ? 'Deleting…' : 'Delete peer'}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+export function PeerDetailsDialog(props: PeerDialogProps) {
+  const { server, peer, supportsStats = true, onClose } = props
+  const [view, setView] = useState<'details' | 'template' | 'delete' | 'psk'>(
+    'details',
+  )
+  const [pskNotice, setPskNotice] = useState('')
+  const pending = usePendingPsks(server).find(({ id }) => id === peer.id)
+  const detail = useQuery({
+    queryKey: peerQueryKey(server, peer.id),
+    queryFn: ({ signal }) => api.peer(server, peer.id, signal),
+    enabled: !pending && view !== 'delete',
+    refetchInterval: 15_000,
+  })
+  const data = detail.data ?? peer
+  if (view === 'delete')
+    return (
+      <DeletePeerDialog
+        {...props}
+        peer={data}
+        supportsStats={supportsStats}
+        onCancel={() => setView('details')}
+      />
+    )
   if (view === 'psk')
     return (
       <PskDialog
@@ -81,128 +137,88 @@ export function PeerDetailsDialog({
     )
   return (
     <Dialog
-      title={view === 'delete' ? 'Delete this peer?' : 'Peer details'}
-      description={`${shortKey(peer.public_key)} · ${server.name}`}
+      title="Peer details"
+      description={`${data.address}/32 · ${server.name}`}
       onClose={onClose}
-      busy={deletion.isPending}
-      wide={view !== 'delete'}
+      wide
     >
       <div className="dialog-body">
-        {view === 'delete' ? (
+        {detail.isPending && (
+          <div className="loading-inline">
+            <Spinner />
+            Loading current peer details…
+          </div>
+        )}
+        {detail.error && (
           <>
-            <div className="notice notice-error">
-              <Trash2 size={18} />
-              <span>
-                This removes <strong>{data.address}</strong> from{' '}
-                <strong>{server.name}</strong>. The device will lose VPN access.
-                {supportsStats &&
-                  ' Confirmed revocation also deletes its persistent traffic totals.'}
-              </span>
-            </div>
-            {deletion.error && (
-              <ErrorNotice message={errorMessage(deletion.error)} />
-            )}
-            <div className="dialog-actions">
-              <Button
-                variant="outline"
-                disabled={deletion.isPending}
-                onClick={() => {
-                  deletion.reset()
-                  setView('details')
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={deletion.isPending}
-                onClick={() => deletion.mutate()}
-              >
-                {deletion.isPending ? <Spinner /> : <Trash2 />}
-                {deletion.isPending ? 'Deleting…' : 'Delete peer'}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            {detail.isPending && (
-              <div className="loading-inline">
-                <Spinner />
-                Loading current peer details…
-              </div>
-            )}
-            {detail.error && (
-              <>
-                <ErrorNotice message={errorMessage(detail.error)} />
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    void detail.refetch()
-                  }}
-                >
-                  <RefreshCw />
-                  Retry details
-                </Button>
-              </>
-            )}
-            <PeerPskSummary
-              peer={data}
-              pending={pending}
-              loaded={detail.isSuccess}
-              onManage={() => {
-                setPskNotice('')
-                setView('psk')
+            <ErrorNotice message={errorMessage(detail.error)} />
+            <Button
+              variant="outline"
+              onClick={() => {
+                void detail.refetch()
               }}
-            />
-            {pskNotice && (
-              <div className="notice notice-success" role="status">
-                {pskNotice}
-              </div>
-            )}
-            {supportsStats && <PeerUsage server={server} id={peer.id} />}
-            <PeerObservationDetails peer={data} />
-            <dl className="detail-grid">
-              <div>
-                <dt>State</dt>
-                <dd>{data.state}</dd>
-              </div>
-              <div>
-                <dt>Applied in WireGuard</dt>
-                <dd>{data.applied ? 'Yes' : 'No'}</dd>
-              </div>
-              <div>
-                <dt>Peer ID</dt>
-                <dd className="full-key">{data.id}</dd>
-              </div>
-              <div>
-                <dt>Created</dt>
-                <dd>{new Date(data.created_at * 1000).toLocaleString()}</dd>
-              </div>
-            </dl>
-            <div className="field">
-              <span>Public key</span>
-              <code className="full-key">{data.public_key}</code>
-              <CopyButton text={data.public_key} label="Copy public key" />
-            </div>
-            {view === 'template' ? (
-              <PeerConfigTemplate server={server} peer={data} />
-            ) : (
-              <Button variant="outline" onClick={() => setView('template')}>
-                <FileCode2 />
-                View config template
-              </Button>
-            )}
-            <div className="dialog-actions">
-              <Button variant="destructive" onClick={() => setView('delete')}>
-                <Trash2 />
-                Delete peer
-              </Button>
-              <Button variant="outline" onClick={onClose}>
-                Done
-              </Button>
-            </div>
+            >
+              <RefreshCw />
+              Retry details
+            </Button>
           </>
         )}
+        <PeerPskSummary
+          peer={data}
+          pending={pending}
+          loaded={detail.isSuccess}
+          onManage={() => {
+            setPskNotice('')
+            setView('psk')
+          }}
+        />
+        {pskNotice && (
+          <div className="notice notice-success" role="status">
+            {pskNotice}
+          </div>
+        )}
+        {supportsStats && <PeerUsage server={server} id={peer.id} />}
+        <PeerObservationDetails peer={data} />
+        <dl className="detail-grid peer-metadata">
+          <div>
+            <dt>State</dt>
+            <dd>{data.state}</dd>
+          </div>
+          <div>
+            <dt>Applied in WireGuard</dt>
+            <dd>{data.applied ? 'Yes' : 'No'}</dd>
+          </div>
+          <div>
+            <dt>Peer ID</dt>
+            <dd className="full-key">{data.id}</dd>
+          </div>
+          <div>
+            <dt>Created</dt>
+            <dd>{new Date(data.created_at * 1000).toLocaleString()}</dd>
+          </div>
+        </dl>
+        <div className="field peer-public-key">
+          <span>Public key</span>
+          <code className="full-key">{data.public_key}</code>
+          <CopyButton text={data.public_key} label="Copy public key" />
+        </div>
+        {view === 'template' ? (
+          <PeerConfigTemplate server={server} peer={data} />
+        ) : (
+          <Button variant="outline" onClick={() => setView('template')}>
+            <FileCode2 />
+            View config template
+          </Button>
+        )}
+        <div className="dialog-actions">
+          <Button variant="destructive" onClick={() => setView('delete')}>
+            <Trash2 />
+            Delete peer
+          </Button>
+          <Button variant="outline" onClick={onClose}>
+            Done
+          </Button>
+        </div>
       </div>
     </Dialog>
   )
@@ -249,7 +265,7 @@ function PeerPskSummary({
 
 function PeerObservationDetails({ peer: data }: { peer: Peer }) {
   return (
-    <dl className="detail-grid">
+    <dl className="detail-grid interface-details">
       <div>
         <dt>VPN address</dt>
         <dd>{data.address}/32</dd>
