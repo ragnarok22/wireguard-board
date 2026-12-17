@@ -1,59 +1,40 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
-  Download,
+  ArrowUpDown,
   CheckCircle2,
-  ChevronRight,
   ExternalLink,
-  Globe2,
-  LayoutDashboard,
+  Info,
   LockKeyhole,
-  Network,
+  Moon,
   Plus,
   Server,
+  Settings2,
   ShieldCheck,
+  Sun,
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { api, serverQueryKey } from '@/lib/api-client'
 import type { ServerConnection } from '@/lib/api-types'
 import { useServerRegistry } from '@/hooks/use-server-registry'
+import { useServerStatus } from '@/hooks/use-server-status'
+import { useTheme } from '@/hooks/use-theme'
 import { ServerForm } from '@/features/servers/server-form'
 import { ServerTransferDialog } from '@/features/servers/server-transfer-dialog'
+import { UnlockPanel } from '@/features/servers/unlock-panel'
 import { ServerDashboard } from '@/features/dashboard/server-dashboard'
+import { ServerHeading } from '@/features/dashboard/server-heading'
 import { VersionIndicator } from '@/components/version-indicator'
+import { AboutDialog, apiDocsUrl } from '@/components/about-dialog'
+import { BrandMark } from '@/components/brand-mark'
 import './app.css'
 
-function useServerNavigationStatus(server: ServerConnection) {
-  const health = useQuery({
-    queryKey: [...serverQueryKey(server), 'readiness'],
-    queryFn: ({ signal }) => api.ready(server, signal),
-    enabled: !!server.token,
-    refetchInterval: 30_000,
-  })
-  const liveness = useQuery({
-    queryKey: [...serverQueryKey(server), 'liveness'],
-    queryFn: ({ signal }) => api.live(server, signal),
-    enabled: !!server.token,
-    refetchInterval: 30_000,
-  })
-  const version =
-    !liveness.error && server.token ? liveness.data?.version : undefined
-  if (!server.token) return { label: 'Locked', dotClass: '', version }
-  if (health.isPending) return { label: 'Checking', dotClass: '', version }
-  if (health.error) {
-    return {
-      label: liveness.isSuccess
-        ? 'Alive · readiness unavailable'
-        : 'Unreachable',
-      dotClass: 'dot-amber',
-      version,
-    }
+function hostOf(url: string) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
   }
-  if (health.data.status === 'ready')
-    return { label: 'Ready', dotClass: 'dot-green', version }
-  return { label: 'Not ready', dotClass: 'dot-amber', version }
 }
 
 function ServerItem({
@@ -65,34 +46,43 @@ function ServerItem({
   selected: boolean
   onSelect: () => void
 }) {
-  const status = useServerNavigationStatus(server)
+  const status = useServerStatus(server)
   return (
     <button
       className={`server-nav-item ${selected ? 'selected' : ''}`}
       aria-current={selected ? 'page' : undefined}
       onClick={onSelect}
     >
-      <Server size={17} />
-      <span>
+      <span className={`status-dot tone-${status.tone}`} />
+      <span className="server-nav-text">
         <strong>{server.name}</strong>
-        <small>{status.label}</small>
+        <small>
+          {status.label} <span className="mono">· {hostOf(server.url)}</span>
+        </small>
         <small>
           <VersionIndicator project="api" version={status.version} compact />
         </small>
       </span>
-      <span className={`status-dot ${status.dotClass}`} />
     </button>
   )
 }
 
+type Dialogs =
+  | { kind: 'server'; server?: ServerConnection }
+  | { kind: 'transfer' }
+  | { kind: 'about' }
+  | null
+
 export default function App() {
   const registry = useServerRegistry()
-  const [serverDialog, setServerDialog] = useState<{
-    server?: ServerConnection
-  } | null>(null)
+  const theme = useTheme()
+  const [dialog, setDialog] = useState<Dialogs>(null)
   const [notice, setNotice] = useState('')
-  const [transferOpen, setTransferOpen] = useState(false)
   const selected = registry.selected
+  const openSettings = (server: ServerConnection) =>
+    setDialog({ kind: 'server', server })
+  const themeLabel =
+    theme.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
 
   return (
     <div className="app-shell">
@@ -100,260 +90,151 @@ export default function App() {
         Skip to content
       </a>
       <aside className="sidebar" aria-label="Workspace navigation">
-        <a className="brand" href="./">
-          <span className="brand-mark">
-            <Network size={23} strokeWidth={1.8} />
-          </span>
-          <span>
-            wireguard<span className="brand-subtitle">BOARD</span>
-          </span>
-        </a>
-        <div className="workspace-label">
-          <span className="workspace-avatar">W</span>
-          <div>
-            <strong>My workspace</strong>
-            <span>Personal network</span>
-          </div>
-          <ShieldCheck size={17} />
-        </div>
-        <div className="sidebar-section-label">WORKSPACE</div>
-        <div className="overview-nav">
-          <LayoutDashboard size={18} />
-          <span>Overview</span>
-          <span className="count-tag">{registry.servers.length}</span>
-        </div>
-        <div className="sidebar-section-label server-label">
-          YOUR SERVERS
+        <div className="sidebar-brand">
+          <a className="brand" href="./">
+            <BrandMark />
+            <span>
+              WireGuard <span className="brand-subtitle">Board</span>
+            </span>
+          </a>
           <button
-            className="icon-button"
-            aria-label="Add server"
-            onClick={() => setServerDialog({})}
+            className="icon-button bordered"
+            aria-label={themeLabel}
+            title={themeLabel}
+            onClick={theme.toggle}
           >
-            <Plus size={16} />
+            {theme.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </div>
-        <nav className="server-list" aria-label="Servers">
-          {registry.servers.map((server) => (
-            <ServerItem
-              key={`${server.id}:${server.session}`}
-              server={server}
-              selected={server.id === registry.selectedId}
-              onSelect={() => {
-                registry.select(server.id)
-                setNotice('')
-              }}
-            />
-          ))}
-          {registry.servers.length === 0 && (
-            <p className="sidebar-empty">Your servers will appear here.</p>
-          )}
-        </nav>
-        <button className="add-server-link" onClick={() => setServerDialog({})}>
-          <Plus size={16} />
-          Add server
-        </button>
-        <div className="sidebar-bottom">
-          <div className="sidebar-tip">
-            <Globe2 size={20} />
-            <strong>One board. Every server.</strong>
-            <p>Connect your infrastructure, wherever it lives.</p>
+        <div className="sidebar-section">
+          <div className="sidebar-section-label">
+            Servers
+            <button
+              className="icon-button"
+              aria-label="Add server"
+              onClick={() => setDialog({ kind: 'server' })}
+            >
+              <Plus size={16} />
+            </button>
           </div>
-          <a
-            href="https://github.com/ragnarok22/wireguard-api#usage"
-            target="_blank"
-            rel="noreferrer"
+          <nav className="server-list" aria-label="Servers">
+            {registry.servers.map((server) => (
+              <ServerItem
+                key={`${server.id}:${server.session}`}
+                server={server}
+                selected={server.id === registry.selectedId}
+                onSelect={() => {
+                  registry.select(server.id)
+                  setNotice('')
+                }}
+              />
+            ))}
+            {registry.servers.length === 0 && (
+              <p className="sidebar-empty">Your servers will appear here.</p>
+            )}
+          </nav>
+        </div>
+        <div className="sidebar-bottom">
+          <button
+            className="sidebar-link"
+            aria-label="Import / export servers"
+            onClick={() => setDialog({ kind: 'transfer' })}
           >
-            API documentation
-            <ExternalLink size={14} />
-          </a>
+            <ArrowUpDown size={14} />
+            Import / export
+          </button>
+          <div className="sidebar-links">
+            <a
+              className="sidebar-link"
+              href={apiDocsUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              API docs
+              <ExternalLink size={13} />
+            </a>
+            <button
+              className="sidebar-link"
+              aria-label="About WireGuard Board"
+              onClick={() => setDialog({ kind: 'about' })}
+            >
+              <Info size={14} />
+              About
+            </button>
+          </div>
           <div className="sidebar-version">
-            <span>WIREGUARD BOARD</span>
             <VersionIndicator project="board" version={__BOARD_VERSION__} />
           </div>
         </div>
       </aside>
-      <div className="main-shell">
-        <div className="topbar">
-          <div>
-            Workspace
-            <ChevronRight size={14} />
-            <strong>Overview</strong>
+      <main id="main-content" tabIndex={-1}>
+        {registry.warning && (
+          <div className="notice" role="status">
+            {registry.warning}
           </div>
-          <span>
-            <ShieldCheck size={15} />
-            Your network, simplified
-          </span>
-          <button
-            className="workspace-tools-button"
-            aria-label="Import / export servers"
-            title="Import / export servers"
-            onClick={() => setTransferOpen(true)}
-          >
-            <Download size={14} />
-            <span>Import / export</span>
-          </button>
-        </div>
-        <main id="main-content" tabIndex={-1}>
-          {registry.warning && (
-            <div className="notice" role="status">
-              {registry.warning}
-            </div>
-          )}
-          {notice && (
-            <div className="notice notice-success" role="status">
-              <CheckCircle2 size={18} />
-              <span>{notice}</span>
-              <button
-                className="icon-button"
-                aria-label="Dismiss notification"
-                onClick={() => setNotice('')}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )}
-          {selected ? (
-            selected.token ? (
-              <ServerDashboard
-                key={`${selected.id}:${selected.session}`}
-                server={selected}
-                onSettings={() => setServerDialog({ server: selected })}
-                onLock={() => {
-                  registry.lock(selected.id)
-                  setNotice(
-                    'Server locked. Its API token has been cleared from the active connection.',
-                  )
-                }}
-                onNotice={setNotice}
-              />
-            ) : (
-              <>
-                <header className="page-heading">
-                  <div>
-                    <div className="eyebrow">SERVER OVERVIEW</div>
-                    <h1>{selected.name}</h1>
-                    <p>{selected.url}</p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    onClick={() => setServerDialog({ server: selected })}
-                  >
-                    Connection settings
-                  </Button>
-                </header>
-                <section className="welcome-panel locked-panel">
-                  <span className="welcome-icon">
-                    <LockKeyhole size={35} />
-                  </span>
-                  <div className="eyebrow">SESSION LOCKED</div>
-                  <h2>Let’s reconnect.</h2>
-                  <p>
-                    Enter this server’s API token to view and manage its peers.
-                    <br />
-                    Your credentials are never saved in browser storage.
-                  </p>
-                  <Button onClick={() => setServerDialog({ server: selected })}>
-                    <LockKeyhole />
-                    Unlock server
-                  </Button>
-                  <div className="welcome-meta">
-                    <ShieldCheck size={16} />
-                    Connection details saved · Token required each session
-                  </div>
-                </section>
-              </>
-            )
+        )}
+        {notice && (
+          <div className="notice notice-success" role="status">
+            <CheckCircle2 size={18} />
+            <span>{notice}</span>
+            <button
+              className="icon-button"
+              aria-label="Dismiss notification"
+              onClick={() => setNotice('')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        {selected ? (
+          selected.token ? (
+            <ServerDashboard
+              key={`${selected.id}:${selected.session}`}
+              server={selected}
+              onSettings={() => openSettings(selected)}
+              onLock={() => {
+                registry.lock(selected.id)
+                setNotice(
+                  'Server locked. Its API token has been cleared from the active connection.',
+                )
+              }}
+              onNotice={setNotice}
+            />
           ) : (
             <>
-              <header className="page-heading">
-                <div>
-                  <div className="eyebrow">YOUR NETWORK, SIMPLIFIED</div>
-                  <h1>A home for your connections.</h1>
-                  <p>
-                    Manage your WireGuard servers from one quiet corner of the
-                    web.
-                  </p>
-                </div>
-                <span className="workspace-badge">
-                  <span className="status-dot" />
-                  Ready to connect
-                </span>
-              </header>
-              <section className="welcome-panel">
-                <div className="network-illustration" aria-hidden="true">
-                  <span className="orbit-node node-one">
-                    <Server size={20} />
-                  </span>
-                  <span className="orbit-node node-two">
-                    <FileIcon />
-                  </span>
-                  <span className="orbit-node node-three">
-                    <Globe2 size={20} />
-                  </span>
-                  <span className="welcome-icon">
-                    <Network size={39} strokeWidth={1.5} />
-                  </span>
-                </div>
-                <div className="eyebrow">START WITH A SERVER</div>
-                <h2>
-                  Your network.
-                  <br />A clearer view.
-                </h2>
-                <p>
-                  Add a WireGuard API connection to see your peers,
-                  <br />
-                  create configurations and keep everything in reach.
-                </p>
-                <Button onClick={() => setServerDialog({})}>
-                  <Plus />
-                  Add your first server
-                  <ArrowRight />
-                </Button>
-                <div className="welcome-meta">
-                  <LockKeyhole size={15} />
-                  Session-only tokens <span>·</span>
-                  <Server size={15} />
-                  Multiple servers
-                </div>
-              </section>
-              <section className="getting-started">
-                <div>
-                  <span>01</span>
-                  <strong>Connect a server</strong>
-                  <p>Give it a name, API URL and token.</p>
-                </div>
-                <div>
-                  <span>02</span>
-                  <strong>Add your devices</strong>
-                  <p>Create a peer with one simple action.</p>
-                </div>
-                <div>
-                  <span>03</span>
-                  <strong>Take your config</strong>
-                  <p>Download a file or scan its QR code.</p>
-                </div>
-              </section>
-              <div className="overview-footnote">
-                <span>
-                  <ShieldCheck size={14} />
-                  Built for your infrastructure. Powered by WireGuard.
-                </span>
-                <a
-                  href="https://github.com/ragnarok22/wireguard-api"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Meet the API
-                  <ExternalLink size={13} />
-                </a>
-              </div>
+              <ServerHeading
+                name={selected.name}
+                status={{ label: 'Locked', tone: 'idle' }}
+                meta={<span className="mono">{selected.url}</span>}
+                actions={
+                  <Button
+                    variant="outline"
+                    onClick={() => openSettings(selected)}
+                  >
+                    <Settings2 />
+                    Settings
+                  </Button>
+                }
+              />
+              <UnlockPanel
+                key={`${selected.id}:${selected.session}`}
+                server={selected}
+                onUnlock={(server) => {
+                  registry.save(server)
+                  setNotice(`Connected to ${server.name}.`)
+                  // The unlock form unmounts; keep focus inside the page.
+                  document.getElementById('main-content')?.focus()
+                }}
+              />
             </>
-          )}
-        </main>
-      </div>
-      {serverDialog && (
+          )
+        ) : (
+          <Welcome onAdd={() => setDialog({ kind: 'server' })} />
+        )}
+      </main>
+      {dialog?.kind === 'server' && (
         <ServerForm
-          server={serverDialog.server}
+          server={dialog.server}
           servers={registry.servers}
           onSave={(server) => {
             registry.save(server)
@@ -363,13 +244,13 @@ export default function App() {
             registry.remove(id)
             setNotice('Server connection removed from this workspace.')
           }}
-          onClose={() => setServerDialog(null)}
+          onClose={() => setDialog(null)}
         />
       )}
-      {transferOpen && (
+      {dialog?.kind === 'transfer' && (
         <ServerTransferDialog
           servers={registry.servers}
-          onClose={() => setTransferOpen(false)}
+          onClose={() => setDialog(null)}
           onImport={(metadata) => {
             const result = registry.importServers(metadata)
             setNotice(
@@ -378,10 +259,65 @@ export default function App() {
           }}
         />
       )}
+      {dialog?.kind === 'about' && (
+        <AboutDialog server={selected} onClose={() => setDialog(null)} />
+      )}
     </div>
   )
 }
 
-function FileIcon() {
-  return <ShieldCheck size={20} />
+function Welcome({ onAdd }: { onAdd: () => void }) {
+  return (
+    <>
+      <header className="page-heading">
+        <div>
+          <h1>A home for your connections.</h1>
+          <p className="page-subtitle">
+            Manage your WireGuard servers from one quiet corner of the web.
+          </p>
+        </div>
+      </header>
+      <section className="welcome-panel" aria-labelledby="welcome-heading">
+        <span className="locked-icon">
+          <Server size={24} />
+        </span>
+        <div className="locked-copy">
+          <h2 id="welcome-heading">Start with a server</h2>
+          <p>
+            Add a WireGuard API connection to see your peers, create
+            configurations and keep everything in reach.
+          </p>
+        </div>
+        <Button onClick={onAdd}>
+          <Plus />
+          Add your first server
+          <ArrowRight />
+        </Button>
+        <span className="locked-meta">
+          <LockKeyhole size={13} />
+          Session-only tokens
+          <span aria-hidden="true">·</span>
+          <ShieldCheck size={13} />
+          Multiple servers
+        </span>
+      </section>
+      <ol className="getting-started">
+        <li>
+          <span>01</span>
+          <strong>Connect a server</strong>
+          <p>Give it a name, API URL and token.</p>
+        </li>
+        <li>
+          <span>02</span>
+          <strong>Add your devices</strong>
+          <p>Create a peer with one simple action.</p>
+        </li>
+        <li>
+          <span>03</span>
+          <strong>Take your config</strong>
+          <p>Download a file or scan its QR code.</p>
+        </li>
+      </ol>
+    </>
+  )
 }

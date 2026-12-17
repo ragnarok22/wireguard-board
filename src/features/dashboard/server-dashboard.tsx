@@ -1,22 +1,16 @@
 import { useState } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import {
-  Activity,
-  LockKeyhole,
-  Plus,
-  Radio,
-  RefreshCw,
-  Settings2,
-} from 'lucide-react'
+import { Activity, LockKeyhole, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { ErrorNotice } from '@/components/ui/feedback'
+import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { api, errorMessage, serverQueryKey } from '@/lib/api-client'
-import type { Peer, ServerConnection } from '@/lib/api-types'
-import { uptimeLabel } from '@/lib/formatters'
+import type { Peer, ServerConnection, ServerInfo } from '@/lib/api-types'
+import type { ServerTone } from '@/hooks/use-server-status'
 import { CreatePeerDialog } from '@/features/peers/create-peer-dialog'
 import { PeerDetailsDialog } from '@/features/peers/peer-details-dialog'
 import { PeerList } from './peer-list'
-import { SystemTelemetry, VpnTelemetry } from './telemetry-panels'
+import { Meter, SystemTelemetry, VpnTelemetry } from './telemetry-panels'
+import { ServerHeading } from './server-heading'
 import { TrackedOperations } from '@/features/peers/operation-status'
 import { MetricsDialog } from './metrics-dialog'
 import { VersionIndicator } from '@/components/version-indicator'
@@ -88,32 +82,48 @@ export function ServerDashboard({
 
   return (
     <>
-      <header className="page-heading">
-        <div>
-          <div className="eyebrow">SERVER OVERVIEW</div>
-          <h1>{server.name}</h1>
-          <p>Keep your network close. Your configuration, under control.</p>
-        </div>
-        <div className="heading-actions">
-          <Button variant="outline" onClick={() => setDialog('metrics')}>
-            <Activity />
-            Metrics
-          </Button>
-          <Button variant="outline" onClick={onSettings}>
-            <Settings2 />
-            Connection
-          </Button>
-          <Button disabled={!canCreate} onClick={() => setDialog('create')}>
-            <Plus />
-            Add peer
-          </Button>
-        </div>
-      </header>
-      <ServerConnectionStrip
-        server={server}
-        health={health}
-        live={live}
-        onLock={onLock}
+      <ServerHeading
+        name={server.name}
+        status={getConnectionStatus(health, live)}
+        meta={
+          <>
+            <span className="mono">
+              {health.data?.interface ?? 'WireGuard API'}
+            </span>
+            <span className="mono" title={server.url}>
+              {new URL(server.url).host}
+            </span>
+            <VersionIndicator
+              project="api"
+              version={!live.error ? live.data?.version : undefined}
+            />
+          </>
+        }
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setDialog('metrics')}>
+              <Activity />
+              Metrics
+            </Button>
+            <Button variant="outline" onClick={onSettings}>
+              <Settings2 />
+              Settings
+            </Button>
+            <Button
+              variant="outline"
+              className="icon-only"
+              aria-label="Lock server"
+              title="Forget this session’s API token"
+              onClick={onLock}
+            >
+              <LockKeyhole />
+            </Button>
+            <Button disabled={!canCreate} onClick={() => setDialog('create')}>
+              <Plus />
+              Add peer
+            </Button>
+          </>
+        }
       />
       <DashboardErrors
         health={health}
@@ -125,39 +135,12 @@ export function ServerDashboard({
         onRefresh={refresh}
         onSettings={onSettings}
       />
-      {info.data && (
-        <section
-          className="server-information"
-          aria-label="VPN server information"
-        >
-          <dl className="detail-grid">
-            <div>
-              <dt>VPN endpoint</dt>
-              <dd>{info.data.endpoint}</dd>
-            </div>
-            <div>
-              <dt>Server address / pool</dt>
-              <dd>
-                {info.data.address} · {info.data.pool}
-              </dd>
-            </div>
-            <div>
-              <dt>Address capacity</dt>
-              <dd>
-                {info.data.reserved} reserved / {info.data.capacity} total ·{' '}
-                {info.data.available} available
-              </dd>
-            </div>
-            <div>
-              <dt>Server public key</dt>
-              <dd className="full-key">{info.data.public_key}</dd>
-            </div>
-          </dl>
-        </section>
-      )}
       <TrackedOperations server={server} />
       <VpnTelemetry query={stats} />
-      <SystemTelemetry query={system} />
+      <div className="overview-row">
+        <ServerInformation info={info.data} loading={info.isPending} />
+        <SystemTelemetry query={system} />
+      </div>
       <PeerList
         peers={peers.data}
         loading={peers.isPending}
@@ -168,15 +151,6 @@ export function ServerDashboard({
         onCreate={() => setDialog('create')}
         onSelect={setDialog}
       />
-      <div className="overview-footnote">
-        <span>
-          <LockKeyhole size={14} />
-          Tokens stay in this session. You’re in control.
-        </span>
-        <span>
-          {health.data && `Uptime ${uptimeLabel(health.data.uptime_seconds)}`}
-        </span>
-      </div>
       {dialog === 'create' && (
         <CreatePeerDialog
           server={server}
@@ -203,61 +177,72 @@ export function ServerDashboard({
   )
 }
 
-function getConnectionStatus(health: ReadinessQuery, live: LivenessQuery) {
-  if (health.isPending) return 'Checking'
+function getConnectionStatus(
+  health: ReadinessQuery,
+  live: LivenessQuery,
+): { label: string; tone: ServerTone } {
+  if (health.isPending) return { label: 'Checking', tone: 'idle' }
   if (health.error)
-    return live.data && !live.error
-      ? 'Alive · readiness unavailable'
-      : 'Unreachable'
-  return health.data?.status === 'ready' ? 'Ready' : 'Not ready'
+    return {
+      label:
+        live.data && !live.error
+          ? 'Alive · readiness unavailable'
+          : 'Unreachable',
+      tone: 'warn',
+    }
+  return health.data?.status === 'ready'
+    ? { label: 'Ready', tone: 'ok' }
+    : { label: 'Not ready', tone: 'warn' }
 }
 
-function ServerConnectionStrip({
-  server,
-  health,
-  live,
-  onLock,
+function ServerInformation({
+  info,
+  loading,
 }: {
-  server: ServerConnection
-  health: ReadinessQuery
-  live: LivenessQuery
-  onLock: () => void
+  info?: ServerInfo
+  loading: boolean
 }) {
-  const healthy = !health.error && health.data?.status === 'ready'
-  const status = getConnectionStatus(health, live)
-  return (
-    <section className="server-strip" aria-label="Server connection">
-      <div className="server-strip-address">
-        <span className="server-icon">
-          <Radio size={20} />
-        </span>
-        <div>
-          <strong>{new URL(server.url).host}</strong>
-          <span className="connection-url">
-            {health.data?.interface ?? 'WireGuard API'}{' '}
-            <span className="separator">/</span> {server.url}
-          </span>
-          <VersionIndicator
-            project="api"
-            version={!live.error ? live.data?.version : undefined}
-          />
+  if (!info)
+    return loading ? (
+      <section className="panel" aria-label="VPN server information">
+        <div className="loading-inline" role="status">
+          <Spinner />
+          Loading server details…
         </div>
-      </div>
-      <div className="server-strip-actions">
-        <span
-          className={`status-badge ${healthy ? 'healthy' : health.isPending ? '' : 'unhealthy'}`}
-        >
-          <span className="status-dot" />
-          {status}
-        </span>
-        <button
-          className="icon-button"
-          aria-label="Lock server"
-          title="Forget this session’s API token"
-          onClick={onLock}
-        >
-          <LockKeyhole size={17} />
-        </button>
+      </section>
+    ) : null
+  const used = info.capacity ? (info.reserved / info.capacity) * 100 : 0
+  return (
+    <section className="panel server-panel" aria-labelledby="server-heading">
+      <h2 id="server-heading">Server</h2>
+      <dl className="server-facts">
+        <div>
+          <dt>VPN endpoint</dt>
+          <dd className="mono">{info.endpoint}</dd>
+        </div>
+        <div>
+          <dt>Address</dt>
+          <dd className="mono">{info.address}</dd>
+        </div>
+        <div>
+          <dt>
+            Pool <span className="mono">{info.pool}</span>
+          </dt>
+          <dd>
+            <Meter percent={used} />
+            <span className="fact-note">
+              {info.reserved} reserved / {info.capacity} total ·{' '}
+              {info.available} available
+            </span>
+          </dd>
+        </div>
+      </dl>
+      <div className="key-field">
+        <span id="server-key-label">Public key</span>
+        <div>
+          <code aria-labelledby="server-key-label">{info.public_key}</code>
+          <CopyButton text={info.public_key} label="Copy public key" iconOnly />
+        </div>
       </div>
     </section>
   )

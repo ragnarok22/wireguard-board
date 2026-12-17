@@ -151,10 +151,9 @@ it('uses one release query across the board and multiple servers, with independe
   expect(board).toHaveTextContent(`Board v${__BOARD_VERSION__}`)
   const navigation = screen.getByRole('navigation', { name: 'Servers' })
   const unlock = async () => {
-    await user.click(screen.getByRole('button', { name: 'Unlock server' }))
     await user.type(screen.getByLabelText('API token'), 'session-secret')
-    await user.click(screen.getByRole('button', { name: 'Test & save' }))
-    await screen.findByRole('region', { name: 'Server connection' })
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await screen.findByRole('button', { name: 'Lock server' })
   }
   await unlock()
   const amsterdam = within(navigation).getByRole('button', {

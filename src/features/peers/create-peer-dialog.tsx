@@ -289,7 +289,7 @@ function CreatedPeerResult({
     <div className="dialog-body">
       <div className="created-summary">
         <span
-          className={`status-badge ${status === 'complete' ? 'healthy' : ''}`}
+          className={`status-badge ${status === 'complete' ? 'tone-ok' : 'tone-idle'}`}
         >
           {status === 'complete'
             ? 'Peer created'

@@ -47,3 +47,16 @@ export function uptimeLabel(seconds: number): string {
         : [Math.floor(seconds / 86400), 'day']
   return `${value} ${unit}${value === 1 ? '' : 's'}`
 }
+
+/** Names a fixed measurement window, such as 180 seconds as "3 minutes". */
+export function windowLabel(seconds: number) {
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600
+    return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  }
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
+  }
+  return `${seconds} seconds`
+}

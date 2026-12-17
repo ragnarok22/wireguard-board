@@ -112,9 +112,8 @@ function mockApi() {
 }
 
 async function connectSavedServer(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Unlock server' }))
   await user.type(screen.getByLabelText('API token'), 'session-secret')
-  await user.click(screen.getByRole('button', { name: 'Test & save' }))
+  await user.click(screen.getByRole('button', { name: 'Unlock' }))
   await screen.findByRole('button', { name: 'View peer 10.13.13.2/32' })
 }
 
@@ -157,15 +156,19 @@ describe('workspace workflows', () => {
     const user = userEvent.setup()
     renderApp()
     expect(
-      screen.getByRole('heading', { name: 'Let’s reconnect.' }),
+      screen.getByRole('heading', { name: 'Server locked' }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Unlock server' }))
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter the API token.')
     await user.type(screen.getByLabelText('API token'), 'wrong-token')
-    await user.click(screen.getByRole('button', { name: 'Test & save' }))
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Authentication failed',
     )
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Server locked' }),
+    ).toBeInTheDocument()
+    expect(localStorage.getItem(storageKey)).not.toContain('wrong-token')
   })
 
   it('isolates peer data between servers and forgets credentials when locking', async () => {
@@ -188,7 +191,7 @@ describe('workspace workflows', () => {
     ).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Lock server' }))
     expect(
-      screen.getByRole('heading', { name: 'Let’s reconnect.' }),
+      screen.getByRole('heading', { name: 'Server locked' }),
     ).toBeInTheDocument()
     expect(
       client
@@ -209,9 +212,7 @@ describe('workspace workflows', () => {
     saveServers([server])
     const user = userEvent.setup()
     renderApp()
-    await user.click(
-      screen.getByRole('button', { name: 'Connection settings' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.click(
       screen.getByRole('button', { name: 'Remove server connection' }),
     )
@@ -239,7 +240,7 @@ describe('workspace workflows', () => {
     )
     await screen.findByRole('button', { name: 'View peer 10.13.13.2/32' })
     await user.type(
-      screen.getByRole('textbox', { name: 'Search peers' }),
+      screen.getByRole('searchbox', { name: 'Search peers' }),
       'not-found',
     )
     expect(

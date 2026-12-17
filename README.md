@@ -110,7 +110,8 @@ Replace these placeholders locally before import. The API cannot recover either 
 
 ### Persistence and configurations
 
-- `localStorage` saves only each server's name, URL and ID using a versioned schema.
+- `localStorage` saves only each server's name, URL and ID using a versioned schema,
+  plus the optional light or dark theme choice.
   The registry is local to that browser and origin; it is not shared between users.
 - Tokens stay in memory. Reloading the page or opening another tab restores locked
   connections that require entering their tokens again.
@@ -400,7 +401,11 @@ scripts/           # Firewall setup and deployed smoke-test runner
 ```
 
 The `@/` alias points to `src/`. Theme tokens are defined in `src/index.css`.
-The interface uses a light theme. Project source files and folders use kebab-case;
+The interface follows the system light or dark preference until the sidebar
+toggle saves an explicit choice under the `wgb-theme` key in `localStorage`.
+`public/theme-init.js` applies that choice before the first paint; it is a
+separate file because the Content Security Policy forbids inline scripts.
+Project source files and folders use kebab-case;
 configuration files retain their tools' naming conventions.
 
 To add shadcn/ui components:

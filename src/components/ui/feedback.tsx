@@ -18,9 +18,11 @@ export function Spinner() {
 export function CopyButton({
   text,
   label = 'Copy',
+  iconOnly = false,
 }: {
   text: string
   label?: string
+  iconOnly?: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState(false)
@@ -33,6 +35,18 @@ export function CopyButton({
       setError(true)
     }
   }
+  if (iconOnly)
+    return (
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={copied ? 'Copied' : error ? 'Copy unavailable' : label}
+        title={error ? 'Copy unavailable. Select the text instead.' : label}
+        onClick={copy}
+      >
+        {copied ? <Check size={15} /> : <Copy size={15} />}
+      </button>
+    )
   return (
     <span className="copy-control">
       <Button variant="outline" onClick={copy}>

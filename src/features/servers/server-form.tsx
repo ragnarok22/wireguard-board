@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
 import { ArrowRight, LockKeyhole, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { ErrorNotice, Spinner } from '@/components/ui/feedback'
-import { api, errorMessage } from '@/lib/api-client'
+import { errorMessage } from '@/lib/api-client'
 import { normalizeApiUrl, type ServerConnection } from '@/lib/api-types'
+import { useConnectionTest } from '@/hooks/use-connection-test'
 
 export function ServerForm({
   server,
@@ -25,17 +25,9 @@ export function ServerForm({
   const [token, setToken] = useState(server?.token ?? '')
   const [validation, setValidation] = useState('')
   const [removing, setRemoving] = useState(false)
-  const connection = useMutation({
-    mutationFn: async (candidate: ServerConnection) => {
-      await api.testConnection(candidate)
-      return candidate
-    },
-    onSuccess: (candidate) => {
-      onSave(candidate)
-      onClose()
-    },
-    retry: false,
-    gcTime: 0,
+  const connection = useConnectionTest((candidate) => {
+    onSave(candidate)
+    onClose()
   })
 
   function submit(event: React.FormEvent<HTMLFormElement>) {

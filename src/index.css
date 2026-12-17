@@ -1,33 +1,89 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/dm-sans';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+/* Follow the board's theme toggle, not only the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  font-family: 'DM Sans Variable', sans-serif;
-  color: #20312e;
-  background: #f5f7f6;
+  --font-ui: 'Geist Variable', system-ui, sans-serif;
+  --font-code: 'Geist Mono Variable', ui-monospace, monospace;
+
+  /* Board palette */
+  --bg: #f5f7f6;
+  --side: #ffffff;
+  --surface: #ffffff;
+  --sunken: #f2f5f3;
+  --line: #e3e8e5;
+  --track: #e3e8e5;
+  --text: #101614;
+  --text-muted: #5b6762;
+  --accent: #1e6b50;
+  --on-accent: #ffffff;
+  --soft: #e5f1ea;
+  --soft-text: #1a5e46;
+  --ok: #2f9e6b;
+  --warn: #9a4a07;
+  --warn-soft: #fdf3e3;
+  --warn-dot: #d98a1c;
+  --danger: #b42318;
+  --danger-soft: #fdf0ee;
+  --scrim: rgb(16 22 20 / 0.4);
+  --shadow: 0 24px 48px -12px rgb(16 22 20 / 0.25);
+
+  /* shadcn tokens mapped onto the palette */
+  --background: var(--surface);
+  --foreground: var(--text);
+  --primary: var(--accent);
+  --primary-foreground: var(--on-accent);
+  --secondary: var(--sunken);
+  --secondary-foreground: var(--text);
+  --muted: var(--sunken);
+  --muted-foreground: var(--text-muted);
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--accent);
+  --destructive: var(--danger);
+  --radius: 0.625rem;
+
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --background: #ffffff;
-  --foreground: #20312e;
-  --primary: #176954;
-  --primary-foreground: #ffffff;
-  --secondary: #edf2ef;
-  --secondary-foreground: #20312e;
-  --muted: #f1f5f3;
-  --muted-foreground: #65766f;
-  --border: #dfe6e2;
-  --input: #dfe6e2;
-  --ring: #3a8c71;
-  --destructive: #b33334;
-  --text-muted: #5c7063;
-  --radius: 0.5rem;
+}
+
+:root.dark {
+  --bg: #0b0f0e;
+  --side: #0f1412;
+  --surface: #131917;
+  --sunken: #0e1311;
+  --line: #232b28;
+  --track: #232b28;
+  --text: #e6ece9;
+  --text-muted: #8f9c97;
+  --accent: #46c08a;
+  --on-accent: #04210f;
+  --soft: #16291f;
+  --soft-text: #7ad9ab;
+  --ok: #46c08a;
+  --warn: #f5b454;
+  --warn-soft: #2a2113;
+  --warn-dot: #f5b454;
+  --danger: #f97066;
+  --danger-soft: #2a1614;
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow: 0 24px 48px -12px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
 }
 
 @theme inline {
-  --font-sans: 'DM Sans Variable', sans-serif;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
@@ -40,59 +96,65 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
 }
 
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-  min-width: 320px;
-}
-button,
-input,
-select {
-  font: inherit;
-}
-button,
-summary {
-  cursor: pointer;
-}
-button:disabled {
-  cursor: not-allowed;
-}
-a {
-  color: inherit;
-  text-decoration: none;
-}
-button,
-a,
-input,
-select,
-summary,
-pre {
-  outline-offset: 4px;
-}
-:focus-visible {
-  outline: 2px solid var(--ring);
-}
-h1,
-h2,
-h3,
-p {
-  margin: 0;
-}
-button {
-  -webkit-tap-highlight-color: transparent;
-}
-code,
-pre,
-.mono {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-}
-::selection {
-  background: #cee5da;
+/* Base resets stay in the base layer so Tailwind utilities can override them. */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    min-width: 320px;
+    background: var(--bg);
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  button,
+  a,
+  input,
+  select,
+  summary,
+  pre {
+    outline-offset: 3px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+  code,
+  pre,
+  .mono {
+    font-family: var(--font-code);
+  }
+  ::selection {
+    background: var(--soft);
+    color: var(--soft-text);
+  }
 }

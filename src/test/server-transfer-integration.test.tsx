@@ -120,6 +120,6 @@ it('selects the first imported server when the workspace is empty', async () => 
     await screen.findByRole('button', { name: 'Import servers' }),
   )
   expect(
-    screen.getByRole('heading', { name: 'Let’s reconnect.' }),
+    screen.getByRole('heading', { name: 'Server locked' }),
   ).toBeInTheDocument()
 })

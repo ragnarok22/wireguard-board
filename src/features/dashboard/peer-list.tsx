@@ -41,23 +41,18 @@ function PeerRow({
     <tr>
       <td>
         <div className="peer-identity">
-          <span className="peer-avatar">
-            <FileCode2 size={18} />
-          </span>
-          <div>
-            <button className="peer-link" onClick={() => onSelect(peer)}>
-              {peer.address}/32
-            </button>
-            <span className="mono">{shortKey(peer.public_key)}</span>
-            {peer.psk_enabled !== undefined && (
-              <span
-                className={`psk-label ${peer.psk_enabled && peer.applied ? 'enabled' : ''}`}
-              >
-                PSK {peer.psk_enabled ? 'on' : 'off'}
-                {!peer.applied && ' · unverified'}
-              </span>
-            )}
-          </div>
+          <button className="peer-link" onClick={() => onSelect(peer)}>
+            {peer.address}
+          </button>
+          <span className="mono">{shortKey(peer.public_key)}</span>
+          {peer.psk_enabled !== undefined && (
+            <span
+              className={`psk-label ${peer.psk_enabled && peer.applied ? 'enabled' : ''}`}
+            >
+              PSK {peer.psk_enabled ? 'on' : 'off'}
+              {!peer.applied && ' · unverified'}
+            </span>
+          )}
         </div>
       </td>
       <td>
@@ -66,28 +61,28 @@ function PeerRow({
           {peerActivity(peer, recent)}
         </span>
       </td>
-      <td>
+      <td className="muted-cell">
         {observation ? handshakeLabel(observation.latest_handshake) : '—'}
       </td>
       <td>
         <div className="traffic-values">
           <span>
-            <ArrowDownLeft size={13} />
+            <ArrowDownLeft size={13} aria-label="Received" />
             {observation ? formatBytes(observation.transfer_rx) : '—'}
           </span>
           <span>
-            <ArrowUpRight size={13} />
+            <ArrowUpRight size={13} aria-label="Sent" />
             {observation ? formatBytes(observation.transfer_tx) : '—'}
           </span>
         </div>
       </td>
       <td>
         <button
-          className="icon-button"
+          className="icon-button bordered"
           aria-label={`View peer ${peer.address}/32`}
           onClick={() => onSelect(peer)}
         >
-          <ChevronRight size={18} />
+          <ChevronRight size={16} />
         </button>
       </td>
     </tr>
@@ -197,54 +192,57 @@ export function PeerList({
     )
   })
   return (
-    <section className="peer-panel" aria-labelledby="peers-heading">
+    <section className="panel peer-panel" aria-labelledby="peers-heading">
       <div className="panel-heading">
-        <div>
-          <h2 id="peers-heading">
-            Peers{' '}
-            <span className="count-tag">{peers ? peers.length : '—'}</span>
-          </h2>
-          <p>Interface counters shown here. Open a peer for details.</p>
-        </div>
-        <Button variant="outline" onClick={onRefresh} disabled={refreshing}>
-          {refreshing ? <Spinner /> : <RefreshCw />}Refresh
-        </Button>
-      </div>
-      <div className="table-toolbar">
-        <label className="search-field">
-          <Search size={17} />
-          <input
-            aria-label="Search peers"
-            placeholder="Search by IP, ID, key or endpoint…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        <label className="filter-field">
-          <span className="sr-only">Filter peers by activity</span>
-          <select
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+        <h2 id="peers-heading">
+          Peers <span className="count-tag">{peers ? peers.length : '—'}</span>
+        </h2>
+        <div className="table-toolbar">
+          <label className="search-field">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search peers"
+              placeholder="Search IP, ID, key or endpoint"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          <label className="filter-field">
+            <span className="sr-only">Filter peers by activity</span>
+            <select
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="all">All activity</option>
+              <option value="recent">Recently active</option>
+              <option value="idle">Idle / never seen</option>
+              <option value="active">Active peers</option>
+              <option value="pending">Pending application</option>
+              <option value="deleting">Deleting</option>
+              <option value="unavailable">Unavailable / not applied</option>
+            </select>
+          </label>
+          <button
+            className="icon-button bordered field-height"
+            aria-label="Refresh"
+            title="Refresh peers"
+            onClick={onRefresh}
+            disabled={refreshing}
           >
-            <option value="all">All activity</option>
-            <option value="recent">Recently active</option>
-            <option value="idle">Idle / never seen</option>
-            <option value="active">Active peers</option>
-            <option value="pending">Pending application</option>
-            <option value="deleting">Deleting</option>
-            <option value="unavailable">Unavailable / not applied</option>
-          </select>
-        </label>
+            {refreshing ? <Spinner /> : <RefreshCw size={16} />}
+          </button>
+        </div>
       </div>
       {!loading && peers && visiblePeers.length > 0 ? (
         <div className="table-scroll">
           <table className="peer-table">
             <thead>
               <tr>
-                <th scope="col">Peer / VPN address</th>
-                <th scope="col">Handshake activity</th>
+                <th scope="col">Peer</th>
+                <th scope="col">Status</th>
                 <th scope="col">Last handshake</th>
-                <th scope="col">Received / Sent</th>
+                <th scope="col">Traffic</th>
                 <th scope="col">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -277,8 +275,8 @@ export function PeerList({
             : 'Waiting for server data'}
         </span>
         <span>
-          <span className="status-dot" />
-          Auto-refresh every 15s
+          <span className="status-dot tone-ok" />
+          Live · every 15s
           {updatedAt > 0 &&
             ` · Updated ${new Date(updatedAt).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}
         </span>

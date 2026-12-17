@@ -1,5 +1,4 @@
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/feedback'
 import { errorMessage } from '@/lib/api-client'
@@ -38,6 +37,16 @@ export function QueryFeedback({
   ) : null
 }
 
+/** A decorative bar; the percentage is always shown as text beside it. */
+export function Meter({ percent }: { percent: number | null }) {
+  const width = Math.min(100, Math.max(0, percent ?? 0))
+  return (
+    <span className="meter" aria-hidden="true">
+      <span style={{ width: `${width}%` }} />
+    </span>
+  )
+}
+
 function SampleDetails({ sample }: { sample: VpnStats['sample'] }) {
   return (
     <p className="telemetry-footnote">
@@ -53,14 +62,7 @@ function SampleDetails({ sample }: { sample: VpnStats['sample'] }) {
 export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
   const stats = query.isSuccess ? query.data : undefined
   return (
-    <section
-      className="telemetry-section"
-      aria-labelledby="vpn-telemetry-heading"
-    >
-      <div className="telemetry-heading">
-        <h2 id="vpn-telemetry-heading">VPN telemetry</h2>
-        <span>Current interface snapshot</span>
-      </div>
+    <section className="telemetry-section" aria-label="VPN telemetry">
       <QueryFeedback
         label="VPN statistics"
         loading={query.isPending}
@@ -71,7 +73,8 @@ export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
       />
       <ServerStats stats={stats} />
       {stats && (
-        <>
+        <details className="more-details">
+          <summary>VPN details</summary>
           <dl className="telemetry-details">
             <div>
               <dt>Active / pending / deleting</dt>
@@ -113,7 +116,7 @@ export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
             comparable samples; recent handshakes do not guarantee connectivity.
           </p>
           <SampleDetails sample={stats.sample} />
-        </>
+        </details>
       )}
     </section>
   )
@@ -130,51 +133,44 @@ function bytes(value: number | null) {
   return value === null ? 'Unavailable' : formatBytes(value)
 }
 
-function ResourceCards({ system }: { system: SystemInfo }) {
-  const cards = [
+function ResourceMeters({ system }: { system: SystemInfo }) {
+  const meters = [
     {
-      label: 'CPU usage',
-      value: percent(system.cpu.usage_percent),
-      description:
+      label: 'CPU',
+      value: system.cpu.usage_percent,
+      detail:
         system.cpu.status === 'warming_up'
           ? 'Warming up · awaiting comparable samples'
           : `${system.cpu.used_cores ?? '—'} / ${system.cpu.capacity_cores ?? '—'} effective cores`,
-      icon: Cpu,
     },
     {
-      label: 'Memory usage',
-      value: percent(system.memory.usage_percent),
-      description: `${bytes(system.memory.used_bytes)} / ${bytes(system.memory.capacity_bytes)} effective capacity`,
-      icon: MemoryStick,
+      label: 'Memory',
+      value: system.memory.usage_percent,
+      detail: `${bytes(system.memory.used_bytes)} / ${bytes(system.memory.capacity_bytes)} effective capacity`,
     },
     {
-      label: 'Data filesystem',
-      value: system.disk ? percent(system.disk.usage_percent) : '—',
-      description: system.disk
+      label: 'Disk',
+      value: system.disk?.usage_percent ?? null,
+      detail: system.disk
         ? `${formatBytes(system.disk.used_bytes)} / ${formatBytes(system.disk.total_bytes)}`
         : 'Unavailable',
-      icon: HardDrive,
-    },
-    {
-      label: 'Process uptime',
-      value: uptimeLabel(system.runtime.uptime_seconds),
-      description: `${system.runtime.os} · ${system.runtime.architecture}`,
-      icon: Server,
     },
   ]
   return (
-    <div className="stat-grid">
-      {cards.map(({ label, value, description, icon: Icon }) => (
-        <div className="stat-card" key={label}>
-          <div className="stat-label">
-            {label}
-            <Icon size={18} />
+    <ul className="meter-list">
+      {meters.map(({ label, value, detail }) => (
+        <li key={label}>
+          <div className="meter-heading">
+            <span>{label}</span>
+            <span className="meter-values">
+              <span>{detail}</span>
+              <strong>{percent(value)}</strong>
+            </span>
           </div>
-          <strong>{value}</strong>
-          <span>{description}</span>
-        </div>
+          <Meter percent={value} />
+        </li>
       ))}
-    </div>
+    </ul>
   )
 }
 
@@ -185,17 +181,18 @@ export function SystemTelemetry({
 }) {
   const system = query.isSuccess ? query.data : undefined
   return (
-    <section
-      className="telemetry-section"
-      aria-labelledby="system-telemetry-heading"
-    >
-      <div className="telemetry-heading">
-        <h2 id="system-telemetry-heading">System resources</h2>
-        <span>
-          {system?.status === 'partial'
-            ? 'Partial telemetry'
-            : 'Current cgroup'}
-        </span>
+    <section className="panel resources-panel" aria-label="System resources">
+      <div className="panel-title">
+        <h2>Resources</h2>
+        {system && (
+          <span>
+            {system.status === 'partial' && (
+              <span className="tag tag-warn">Partial telemetry</span>
+            )}
+            Up {uptimeLabel(system.runtime.uptime_seconds).toLowerCase()} ·{' '}
+            {system.runtime.os} {system.runtime.architecture}
+          </span>
+        )}
       </div>
       <QueryFeedback
         label="System telemetry"
@@ -207,57 +204,60 @@ export function SystemTelemetry({
       />
       {system && (
         <>
-          <ResourceCards system={system} />
-          <dl className="telemetry-details">
-            <div>
-              <dt>CPU / memory source</dt>
-              <dd>
-                {system.cpu.source} / {system.memory.source}
-              </dd>
-            </div>
-            <div>
-              <dt>Cumulative CPU time</dt>
-              <dd>
-                {system.cpu.total_usage_seconds === null
-                  ? 'Unavailable'
-                  : `${system.cpu.total_usage_seconds}s`}
-              </dd>
-            </div>
-            <div>
-              <dt>Configured memory limit</dt>
-              <dd>
-                {system.memory.source === 'unavailable'
-                  ? 'Unavailable'
-                  : system.memory.limit_bytes === null
-                    ? 'No configured limit'
-                    : formatBytes(system.memory.limit_bytes)}
-              </dd>
-            </div>
-            <div>
-              <dt>Filesystem free space</dt>
-              <dd>
-                {system.disk
-                  ? formatBytes(system.disk.free_bytes)
-                  : 'Unavailable'}
-              </dd>
-            </div>
-            <div>
-              <dt>Kernel / Python</dt>
-              <dd>
-                {system.runtime.kernel} / {system.runtime.python_version}
-              </dd>
-            </div>
-            <div>
-              <dt>API version</dt>
-              <dd>{system.runtime.api_version}</dd>
-            </div>
-          </dl>
-          <p className="telemetry-footnote">
-            CPU and memory describe the current cgroup, not host-wide usage. CPU
-            bursts can exceed 100%. Disk describes the filesystem containing VPN
-            data, not directory size or a container quota.
-          </p>
-          <SampleDetails sample={system.sample} />
+          <ResourceMeters system={system} />
+          <details className="more-details">
+            <summary>Resource details</summary>
+            <dl className="telemetry-details">
+              <div>
+                <dt>CPU / memory source</dt>
+                <dd>
+                  {system.cpu.source} / {system.memory.source}
+                </dd>
+              </div>
+              <div>
+                <dt>Cumulative CPU time</dt>
+                <dd>
+                  {system.cpu.total_usage_seconds === null
+                    ? 'Unavailable'
+                    : `${system.cpu.total_usage_seconds}s`}
+                </dd>
+              </div>
+              <div>
+                <dt>Configured memory limit</dt>
+                <dd>
+                  {system.memory.source === 'unavailable'
+                    ? 'Unavailable'
+                    : system.memory.limit_bytes === null
+                      ? 'No configured limit'
+                      : formatBytes(system.memory.limit_bytes)}
+                </dd>
+              </div>
+              <div>
+                <dt>Filesystem free space</dt>
+                <dd>
+                  {system.disk
+                    ? formatBytes(system.disk.free_bytes)
+                    : 'Unavailable'}
+                </dd>
+              </div>
+              <div>
+                <dt>Kernel / Python</dt>
+                <dd>
+                  {system.runtime.kernel} / {system.runtime.python_version}
+                </dd>
+              </div>
+              <div>
+                <dt>API version</dt>
+                <dd>{system.runtime.api_version}</dd>
+              </div>
+            </dl>
+            <p className="telemetry-footnote">
+              CPU and memory describe the current cgroup, not host-wide usage.
+              CPU bursts can exceed 100%. Disk describes the filesystem
+              containing VPN data, not directory size or a container quota.
+            </p>
+            <SampleDetails sample={system.sample} />
+          </details>
         </>
       )}
     </section>
