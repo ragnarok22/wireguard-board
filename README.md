@@ -438,9 +438,13 @@ The build adds the canonical URL, Open Graph and Twitter tags, structured data,
 `robots.txt` and `sitemap.xml` for the board's public address
 (`server/site-metadata.ts`). Set `SITE_URL` (for example
 `https://board.example.com`) to choose that address; on Vercel it defaults to the
-project's production domain, and without either the absolute-URL tags and the
-sitemap are left out. Preview deployments are built with `noindex` and a
-`robots.txt` that disallows crawling. `og-image.png` is rendered from
+project's production domain, and without either the absolute-URL tags are left
+out. A board is an admin panel, so every build is `noindex` by default, with no
+canonical URL or sitemap. Set `SITE_INDEXABLE=true` only on a deployment that
+should appear in search results, such as a public demo; Vercel preview
+deployments stay `noindex` regardless. `robots.txt` keeps pages crawlable either
+way, because crawlers must read the page to see `noindex`, and link previews need
+the Open Graph tags. `og-image.png` is rendered from
 `scripts/og-image.html`; the command is in that file. Hashed files under
 `/assets/` are served with a one-year immutable `Cache-Control`.
 

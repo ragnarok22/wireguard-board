@@ -44,10 +44,15 @@ describe('site URL', () => {
     ).toThrow('http or https')
   })
 
-  it('keeps only Vercel previews out of search', () => {
-    expect(isIndexable({ VERCEL_ENV: 'preview' })).toBe(false)
-    expect(isIndexable({ VERCEL_ENV: 'production' })).toBe(true)
-    expect(isIndexable({})).toBe(true)
+  it('keeps boards out of search unless indexing is opted in', () => {
+    expect(isIndexable({})).toBe(false)
+    expect(isIndexable({ VERCEL_ENV: 'production' })).toBe(false)
+    expect(isIndexable({ SITE_INDEXABLE: 'false' })).toBe(false)
+    expect(isIndexable({ SITE_INDEXABLE: ' TRUE ' })).toBe(true)
+    expect(isIndexable({ SITE_INDEXABLE: '1' })).toBe(true)
+    expect(isIndexable({ SITE_INDEXABLE: 'true', VERCEL_ENV: 'preview' })).toBe(
+      false,
+    )
   })
 })
 
@@ -101,7 +106,10 @@ describe('crawl files', () => {
       `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${siteUrl}/sitemap.xml\n`,
     )
     expect(robotsTxt(undefined, true)).not.toContain('Sitemap')
-    expect(robotsTxt(siteUrl, false)).toBe('User-agent: *\nDisallow: /\n')
+    // noindex pages stay crawlable so the tag and link previews are seen.
+    expect(robotsTxt(siteUrl, false)).toBe(
+      'User-agent: *\nAllow: /\nDisallow: /api/\n',
+    )
     expect(sitemapXml(siteUrl)).toContain(`<loc>${siteUrl}/</loc>`)
   })
 })
@@ -132,6 +140,7 @@ describe('vite plugin', () => {
 
   it('sets the title, injects tags and emits robots.txt with a sitemap', () => {
     const { result, emitted } = run({
+      SITE_INDEXABLE: 'true',
       VERCEL_PROJECT_PRODUCTION_URL: 'board.example.com',
     })
     expect(result.html).toContain(`<title>${site.title}</title>`)
@@ -142,7 +151,7 @@ describe('vite plugin', () => {
     ])
   })
 
-  it('skips the sitemap for previews and builds without a site URL', () => {
+  it('skips the sitemap unless the build is indexable with a site URL', () => {
     expect(
       run({
         VERCEL_ENV: 'preview',
@@ -150,5 +159,15 @@ describe('vite plugin', () => {
       }).emitted.map((file) => file.fileName),
     ).toEqual(['robots.txt'])
     expect(run({}).emitted.map((file) => file.fileName)).toEqual(['robots.txt'])
+    const fork = run({ VERCEL_PROJECT_PRODUCTION_URL: 'fork.vercel.app' })
+    expect(fork.emitted.map((file) => file.fileName)).toEqual(['robots.txt'])
+    expect(
+      fork.result.tags.some(
+        (tag) => tag.attrs?.content === 'noindex, nofollow',
+      ),
+    ).toBe(true)
+    expect(
+      run({ SITE_INDEXABLE: 'true' }).emitted.map((file) => file.fileName),
+    ).toEqual(['robots.txt'])
   })
 })

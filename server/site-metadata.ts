@@ -3,7 +3,10 @@ import type { HtmlTagDescriptor, Plugin } from 'vite'
 /** Build-time environment; only the keys below are read. */
 export type SiteEnv = Partial<
   Record<
-    'SITE_URL' | 'VERCEL_PROJECT_PRODUCTION_URL' | 'VERCEL_ENV',
+    | 'SITE_URL'
+    | 'SITE_INDEXABLE'
+    | 'VERCEL_PROJECT_PRODUCTION_URL'
+    | 'VERCEL_ENV',
     string | undefined
   >
 >
@@ -44,8 +47,14 @@ export function resolveSiteUrl(env: SiteEnv): string | undefined {
   return url.origin
 }
 
-/** Vercel preview deployments must not compete with production in search. */
-export const isIndexable = (env: SiteEnv) => env.VERCEL_ENV !== 'preview'
+/**
+ * A board is an admin panel, so builds are noindex unless SITE_INDEXABLE opts
+ * in. Vercel previews never compete with production in search.
+ */
+export function isIndexable(env: SiteEnv) {
+  if (env.VERCEL_ENV === 'preview') return false
+  return ['1', 'true'].includes(env.SITE_INDEXABLE?.trim().toLowerCase() ?? '')
+}
 
 function meta(attribute: 'name' | 'property', key: string, content: string) {
   return {
@@ -124,13 +133,16 @@ export function headTags({
   ]
 }
 
+/**
+ * Pages stay crawlable even when they are noindex: a crawler blocked by
+ * robots.txt never sees the noindex tag, and link previews need the page.
+ */
 export function robotsTxt(siteUrl: string | undefined, indexable: boolean) {
-  if (!indexable) return 'User-agent: *\nDisallow: /\n'
   return [
     'User-agent: *',
     'Allow: /',
     'Disallow: /api/',
-    ...(siteUrl ? ['', `Sitemap: ${siteUrl}/sitemap.xml`] : []),
+    ...(siteUrl && indexable ? ['', `Sitemap: ${siteUrl}/sitemap.xml`] : []),
     '',
   ].join('\n')
 }
