@@ -11,10 +11,8 @@ export const uuidValue = new RegExp(`^${uuid}$`, 'i')
 export type RequestBody = 'create' | 'activate' | 'none'
 
 export function validateRoute(path: string | null, method: string) {
-  if (
-    !['GET', 'POST', 'DELETE'].includes(method) &&
-    !(method === 'PUT' && path && psk.test(path))
-  )
+  const activation = method === 'PUT' && !!path && psk.test(path)
+  if (!activation && !['GET', 'POST', 'DELETE'].includes(method))
     throw new ProxyError(
       405,
       'proxy_method_not_allowed',
@@ -52,7 +50,7 @@ export function validateRoute(path: string | null, method: string) {
         operation.test(pathname))) ||
     creation ||
     (method === 'POST' && preparePsk.test(pathname)) ||
-    (method === 'PUT' && psk.test(pathname)) ||
+    activation ||
     (method === 'DELETE' && (peer.test(pathname) || psk.test(pathname)))
   if (!allowed) throw invalid()
   for (const [name, value] of params) {
@@ -75,7 +73,7 @@ export function validateRoute(path: string | null, method: string) {
   }
   const body: RequestBody = creation
     ? 'create'
-    : method === 'PUT'
+    : activation
       ? 'activate'
       : 'none'
   return {

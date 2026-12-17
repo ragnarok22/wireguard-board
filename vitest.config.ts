@@ -13,6 +13,7 @@ export default mergeConfig(
         provider: 'v8',
         include: [
           'src/lib/api-client.ts',
+          'src/lib/api-protocol.ts',
           'src/lib/api-types.ts',
           'src/lib/client-config.ts',
           'src/lib/server-storage.ts',

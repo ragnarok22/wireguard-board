@@ -332,6 +332,9 @@ describe('one-time peer configuration', () => {
     await user.selectOptions(screen.getByLabelText(/Preshared key/), 'enabled')
     await user.click(screen.getByRole('button', { name: 'Create peer' }))
     await screen.findByText(/Save this one-time preshared key/)
+    expect(
+      screen.getByRole('heading', { name: 'Finish the client profile' }),
+    ).toBeInTheDocument()
     expect(JSON.parse(mock.mock.calls[0][1].body)).toEqual({
       key_mode: 'external',
       public_key: publicKey,

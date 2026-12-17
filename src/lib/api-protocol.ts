@@ -26,3 +26,9 @@ export function matchesPskChange(peer: Peer, id: string, enabled: boolean) {
     peer.id === id && peer.state === 'active' && peer.psk_enabled === enabled
   )
 }
+
+export function pskChangeRequest(preparationId: string | null): RequestInit {
+  return preparationId === null
+    ? { method: 'DELETE' }
+    : { method: 'PUT', body: JSON.stringify({ preparation_id: preparationId }) }
+}

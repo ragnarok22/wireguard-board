@@ -19,6 +19,7 @@ import {
 import {
   apiCapabilities,
   matchesPskChange,
+  pskChangeRequest,
   retryDelay,
 } from '../src/lib/api-protocol.ts'
 import { securityHeaders } from '../server/security-headers.ts'
@@ -226,9 +227,7 @@ export async function runDeploymentSmoke(
       let result = await json(
         `${path}/psk`,
         label,
-        enabled
-          ? { method: 'PUT', body: JSON.stringify({ preparation_id }) }
-          : { method: 'DELETE' },
+        pskChangeRequest(enabled ? preparation_id : null),
       )
       let peer = parse(pskPeerSchema, result.body, label)
       if (

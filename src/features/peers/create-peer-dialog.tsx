@@ -27,8 +27,12 @@ function creationTitle(
   status: Operation['status'] | undefined,
 ) {
   if (!created) return 'Add a peer'
-  if (status === 'complete')
-    return created.replayed ? 'Peer request recovered' : 'Your peer is ready'
+  if (status === 'complete') {
+    if (created.replayed) return 'Peer request recovered'
+    return created.private_key && created.client_config
+      ? 'Your peer is ready'
+      : 'Finish the client profile'
+  }
   if (status === 'cancelled') return 'Creation cancelled'
   return 'Peer application pending'
 }
@@ -370,9 +374,9 @@ function CreatedPeerConfiguration({
 }) {
   const config = created.client_config
   const external = attempt?.input.key_mode === 'external'
-  if (created.replayed && !external) {
+  if (!external && (created.replayed || !config)) {
     return (
-      <ErrorNotice message="The request was recovered, but its one-time private key is no longer available. Revoke this peer, wait for completed revocation, then create a replacement with a new request key." />
+      <ErrorNotice message="The one-time private key is no longer available. Revoke this peer, wait for completed revocation, then create a replacement with a new request key." />
     )
   }
   if (external && created.peer.psk_enabled && (created.replayed || !config)) {

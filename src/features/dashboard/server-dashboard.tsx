@@ -25,39 +25,26 @@ import { apiCapabilities } from '@/lib/api-protocol'
 type ReadinessQuery = UseQueryResult<Awaited<ReturnType<typeof api.ready>>>
 type LivenessQuery = UseQueryResult<Awaited<ReturnType<typeof api.live>>>
 
+function useServerQuery<T>(
+  server: ServerConnection,
+  key: string,
+  read: (server: ServerConnection, signal: AbortSignal) => Promise<T>,
+) {
+  return useQuery({
+    queryKey: [...serverQueryKey(server), key],
+    queryFn: ({ signal }) => read(server, signal),
+    refetchInterval: 15_000,
+    retry: false,
+  })
+}
+
 function useDashboardQueries(server: ServerConnection) {
-  const health = useQuery({
-    queryKey: [...serverQueryKey(server), 'readiness'],
-    queryFn: ({ signal }) => api.ready(server, signal),
-    refetchInterval: 15_000,
-  })
-  const peers = useQuery({
-    queryKey: [...serverQueryKey(server), 'peers'],
-    queryFn: ({ signal }) => api.peers(server, signal),
-    refetchInterval: 15_000,
-  })
-  const live = useQuery({
-    queryKey: [...serverQueryKey(server), 'liveness'],
-    queryFn: ({ signal }) => api.live(server, signal),
-    refetchInterval: 15_000,
-  })
-  const info = useQuery({
-    queryKey: [...serverQueryKey(server), 'server-info'],
-    queryFn: ({ signal }) => api.server(server, signal),
-    refetchInterval: 15_000,
-  })
-  const stats = useQuery({
-    queryKey: [...serverQueryKey(server), 'vpn-stats'],
-    queryFn: ({ signal }) => api.stats(server, signal),
-    refetchInterval: 15_000,
-    retry: false,
-  })
-  const system = useQuery({
-    queryKey: [...serverQueryKey(server), 'system'],
-    queryFn: ({ signal }) => api.system(server, signal),
-    refetchInterval: 15_000,
-    retry: false,
-  })
+  const health = useServerQuery(server, 'readiness', api.ready)
+  const peers = useServerQuery(server, 'peers', api.peers)
+  const live = useServerQuery(server, 'liveness', api.live)
+  const info = useServerQuery(server, 'server-info', api.server)
+  const stats = useServerQuery(server, 'vpn-stats', api.stats)
+  const system = useServerQuery(server, 'system', api.system)
   const queries = [health, peers, info, live, stats, system]
   return {
     health,

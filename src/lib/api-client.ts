@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { matchesPskChange, retryDelay } from './api-protocol'
+import { matchesPskChange, pskChangeRequest, retryDelay } from './api-protocol'
 import {
   configTemplateSchema,
   createdPeerSchema,
@@ -208,17 +208,11 @@ async function changePsk(
     server,
     `${peerPath(id)}/psk`,
     pskPeerSchema,
-    enable
-      ? {
-          method: 'PUT',
-          body: JSON.stringify({ preparation_id: preparationId }),
-        }
-      : { method: 'DELETE' },
+    pskChangeRequest(preparationId),
   )
   if (
     !matchesPskChange(peer, id, enable) ||
-    (status !== 200 && status !== 202) ||
-    peer.applied !== (status === 200)
+    status !== (peer.applied ? 200 : 202)
   )
     throw new ApiError(
       'Unexpected PSK response. Refresh the peer to verify the change.',

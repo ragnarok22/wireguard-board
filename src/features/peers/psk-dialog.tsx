@@ -191,12 +191,48 @@ function PskSetup({
   )
 }
 
+function PskInstructions({
+  peer,
+  confirmRemoval,
+  actions,
+}: {
+  peer: Peer
+  confirmRemoval: boolean
+  actions: ReturnType<typeof usePskActions>
+}) {
+  if (confirmRemoval)
+    return (
+      <div className="notice notice-error">
+        {peer.psk_enabled
+          ? 'New handshakes will fail until you also remove PresharedKey from the client. Keep a separate management connection open.'
+          : 'This invalidates the prepared key and its ID. If another administrator has activated it, this action also disables the active PSK.'}
+      </div>
+    )
+  if (!peer.psk_enabled)
+    return <PskSetup actions={actions} address={peer.address} />
+  return (
+    <div className="notice">
+      <ShieldCheck size={18} />
+      <span>
+        {peer.applied
+          ? 'This peer uses a preshared key.'
+          : 'PSK activation is unverified. Check the peer before switching profiles.'}{' '}
+        The API cannot show the key again. To replace a lost key, disable it
+        first, then prepare a new one.
+      </span>
+    </div>
+  )
+}
+
 export function PskDialog(props: PskDialogProps) {
   const { server, peer, onBack, onClose } = props
-  const [confirmRemoval, setConfirmRemoval] = useState(false)
+  const [removing, setRemoving] = useState<'disable' | 'discard'>()
   const actions = usePskActions(props)
   const { change, busy, canChange, disabled, saved, preparationId } = actions
-  const removal = peer.psk_enabled ? 'Disable PSK' : 'Discard preparation'
+  const action = peer.psk_enabled ? 'disable' : 'discard'
+  const removal = action === 'disable' ? 'Disable PSK' : 'Discard preparation'
+  // Never carry confirmation over if a refresh changes the action.
+  const confirmRemoval = removing === action
   const setup = !confirmRemoval && !peer.psk_enabled
 
   return (
@@ -211,23 +247,11 @@ export function PskDialog(props: PskDialogProps) {
         {!canChange && (
           <ErrorNotice message="Only active peers can change their PSK." />
         )}
-        {confirmRemoval ? (
-          <div className="notice notice-error">
-            {peer.psk_enabled
-              ? 'New handshakes will fail until you also remove PresharedKey from the client. Keep a separate management connection open.'
-              : 'This invalidates the prepared key and its ID. If another administrator has activated it, this action also disables the active PSK.'}
-          </div>
-        ) : peer.psk_enabled ? (
-          <div className="notice notice-success">
-            <ShieldCheck size={18} />
-            <span>
-              This peer uses a preshared key. The API cannot show it again. To
-              replace a lost key, disable it first, then prepare a new one.
-            </span>
-          </div>
-        ) : (
-          <PskSetup actions={actions} address={peer.address} />
-        )}
+        <PskInstructions
+          peer={peer}
+          confirmRemoval={confirmRemoval}
+          actions={actions}
+        />
         {change.error && <ErrorNotice message={errorMessage(change.error)} />}
         <div className="dialog-actions">
           <Button
@@ -235,7 +259,7 @@ export function PskDialog(props: PskDialogProps) {
             disabled={busy}
             onClick={() => {
               if (!confirmRemoval) return onBack()
-              setConfirmRemoval(false)
+              setRemoving(undefined)
               change.reset()
             }}
           >
@@ -248,7 +272,7 @@ export function PskDialog(props: PskDialogProps) {
               if (confirmRemoval) change.mutate(null)
               else {
                 change.reset()
-                setConfirmRemoval(true)
+                setRemoving(action)
               }
             }}
           >

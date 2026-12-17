@@ -154,6 +154,54 @@ describe('per-peer telemetry', () => {
 })
 
 describe('preshared key lifecycle', () => {
+  it('requires a fresh confirmation when a prepared key becomes active during discard', async () => {
+    let current = peer
+    const { mock, client } = renderDashboard({
+      [path]: () => jsonResponse(current),
+    })
+    const user = await openPsk()
+    await user.click(button('Discard preparation'))
+    await screen.findByText(/This invalidates the prepared key/)
+    current = { ...peer, psk_enabled: true }
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: peerQueryKey(server, peer.id),
+        exact: true,
+      })
+    })
+    await user.click(await screen.findByRole('button', { name: 'Disable PSK' }))
+    expect(screen.getByText(/New handshakes will fail/)).toBeInTheDocument()
+    expect(mock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(
+      false,
+    )
+  })
+  it('retains progress on transient errors and stops tracking when another administrator revokes the peer', async () => {
+    let status = 200
+    const { mock } = renderDashboard({
+      [path]: () =>
+        status === 200
+          ? jsonResponse({ ...peer, psk_enabled: true })
+          : jsonResponse({ detail: 'Peer temporarily unavailable' }, status),
+      [psk]: () =>
+        jsonResponse({ ...peer, applied: false, observation: null }, 202),
+    })
+    const user = await openPsk()
+    await user.click(button('Disable PSK'))
+    await user.click(button('Disable PSK'))
+    await screen.findByText('Removal pending')
+    await user.click(button('Done'))
+    status = 503
+    await user.click(button('Check peer'))
+    await screen.findByText('Peer temporarily unavailable')
+    status = 404
+    await user.click(button('Check peer'))
+    await waitFor(() =>
+      expect(screen.queryByText(/PSK removal pending/)).not.toBeInTheDocument(),
+    )
+    expect(
+      mock.mock.calls.filter(([, init]) => init?.method === 'DELETE'),
+    ).toHaveLength(1)
+  })
   it('prepares once, activates by ID only, refreshes the template and disables without deleting the peer', async () => {
     let current = { ...peer }
     const { client, mock } = renderDashboard({
