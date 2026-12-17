@@ -4,7 +4,11 @@ const integerFormatter = new Intl.NumberFormat('en', {
 const decimalFormatter = new Intl.NumberFormat('en', {
   maximumFractionDigits: 1,
 })
-const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB']
+
+export function formatRate(value?: number | null) {
+  return value == null ? '—' : `${formatBytes(value)}/s`
+}
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B'

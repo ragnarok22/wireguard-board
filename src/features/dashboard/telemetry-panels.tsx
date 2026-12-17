@@ -7,7 +7,7 @@ import type { SystemInfo, VpnStats } from '@/lib/api-types'
 import { formatBytes, handshakeLabel, uptimeLabel } from '@/lib/formatters'
 import { ServerStats } from './server-stats'
 
-function QueryFeedback({
+export function QueryFeedback({
   loading,
   error,
   onRetry,

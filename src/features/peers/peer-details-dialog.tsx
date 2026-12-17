@@ -5,7 +5,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { Download, FileCode2, RefreshCw, Trash2 } from 'lucide-react'
+import { Download, FileCode2, KeyRound, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
@@ -13,44 +13,67 @@ import { api, errorMessage, serverQueryKey } from '@/lib/api-client'
 import type { Peer, ServerConnection } from '@/lib/api-types'
 import { downloadText } from '@/lib/client-config'
 import { formatBytes, handshakeLabel, shortKey } from '@/lib/formatters'
-import { refreshInventory, trackOperation } from '@/hooks/use-operations'
+import {
+  clearPendingPsk,
+  type PendingPsk,
+  peerQueryKey,
+  refreshInventory,
+  trackOperation,
+  usePendingPsks,
+} from '@/hooks/use-operations'
+import { PeerUsage } from './peer-usage'
+import { PskDialog } from './psk-dialog'
 
 export function PeerDetailsDialog({
   server,
   peer,
+  supportsStats = true,
   onClose,
   onDeleted,
 }: {
   server: ServerConnection
   peer: Peer
+  supportsStats?: boolean
   onClose: () => void
   onDeleted: (message: string) => void
 }) {
   const client = useQueryClient()
   const [showConfig, setShowConfig] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [managePsk, setManagePsk] = useState(false)
+  const [pskNotice, setPskNotice] = useState('')
+  const pending = usePendingPsks(server).find(({ id }) => id === peer.id)
   const detail = useQuery({
-    queryKey: [...serverQueryKey(server), 'peer', peer.id],
+    queryKey: peerQueryKey(server, peer.id),
     queryFn: ({ signal }) => api.peer(server, peer.id, signal),
+    enabled: !pending,
     refetchInterval: 15_000,
   })
+  const data = detail.data ?? peer
   const config = useQuery({
-    queryKey: [...serverQueryKey(server), 'config-template', peer.id],
+    queryKey: [
+      ...serverQueryKey(server),
+      'config-template',
+      peer.id,
+      data.psk_enabled,
+    ],
     queryFn: ({ signal }) => api.peerConfig(server, peer.id, signal),
-    enabled: showConfig,
+    enabled: showConfig && !confirmDelete && !managePsk,
+    gcTime: 0,
   })
   const deletion = useMutation({
     mutationFn: () => api.deletePeer(server, peer.id),
     retry: false,
     onSuccess: (operation) => {
       if (operation) trackOperation(client, server, operation)
+      else refreshInventory(client, server)
+      clearPendingPsk(client, server, peer.id)
       client.removeQueries({
-        queryKey: [...serverQueryKey(server), 'peer', peer.id],
+        queryKey: peerQueryKey(server, peer.id),
       })
       client.removeQueries({
         queryKey: [...serverQueryKey(server), 'config-template', peer.id],
       })
-      refreshInventory(client, server)
       onDeleted(
         operation
           ? 'Revocation pending. The address stays reserved until VPN access removal is verified.'
@@ -59,14 +82,26 @@ export function PeerDetailsDialog({
       onClose()
     },
   })
-  const data = detail.data ?? peer
+  if (managePsk)
+    return (
+      <PskDialog
+        server={server}
+        peer={data}
+        onBack={() => setManagePsk(false)}
+        onClose={onClose}
+        onChanged={(message) => {
+          setPskNotice(message)
+          setManagePsk(false)
+        }}
+      />
+    )
   return (
     <Dialog
       title={confirmDelete ? 'Delete this peer?' : 'Peer details'}
       description={`${shortKey(peer.public_key)} · ${server.name}`}
       onClose={onClose}
       busy={deletion.isPending}
-      wide={showConfig && !confirmDelete}
+      wide={!confirmDelete}
     >
       <div className="dialog-body">
         {confirmDelete ? (
@@ -76,6 +111,8 @@ export function PeerDetailsDialog({
               <span>
                 This removes <strong>{data.address}</strong> from{' '}
                 <strong>{server.name}</strong>. The device will lose VPN access.
+                {supportsStats &&
+                  ' Confirmed revocation also deletes its persistent traffic totals.'}
               </span>
             </div>
             {deletion.error && (
@@ -121,6 +158,22 @@ export function PeerDetailsDialog({
                 </Button>
               </>
             )}
+            <PeerPskSummary
+              peer={data}
+              pending={pending}
+              loaded={detail.isSuccess}
+              onManage={() => {
+                setShowConfig(false)
+                setPskNotice('')
+                setManagePsk(true)
+              }}
+            />
+            {pskNotice && (
+              <div className="notice notice-success" role="status">
+                {pskNotice}
+              </div>
+            )}
+            {supportsStats && <PeerUsage server={server} id={peer.id} />}
             <PeerObservationDetails peer={data} />
             <dl className="detail-grid">
               <div>
@@ -172,6 +225,45 @@ export function PeerDetailsDialog({
   )
 }
 
+function PeerPskSummary({
+  peer,
+  pending,
+  loaded,
+  onManage,
+}: {
+  peer: Peer
+  pending?: PendingPsk
+  loaded: boolean
+  onManage: () => void
+}) {
+  if (peer.psk_enabled === undefined) return null
+  const verified = loaded && peer.applied && !pending
+  return (
+    <div className="psk-summary">
+      <div>
+        <KeyRound size={16} />
+        <strong>Preshared key</strong>
+        <span
+          className={`activity-tag ${peer.psk_enabled && verified ? 'recent' : ''}`}
+        >
+          {pending
+            ? `${pending.enabled ? 'Activation' : 'Removal'} pending`
+            : `${peer.psk_enabled ? 'Enabled' : 'Disabled'}${verified ? '' : ' · unverified'}`}
+        </span>
+      </div>
+      {peer.state === 'active' && (
+        <Button
+          variant="outline"
+          disabled={!!pending || !loaded}
+          onClick={onManage}
+        >
+          Manage PSK
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function PeerObservationDetails({ peer: data }: { peer: Peer }) {
   return (
     <dl className="detail-grid">
@@ -206,13 +298,13 @@ function PeerObservationDetails({ peer: data }: { peer: Peer }) {
         </dd>
       </div>
       <div>
-        <dt>Received by server</dt>
+        <dt>Interface RX · received by server</dt>
         <dd>
           {data.observation ? formatBytes(data.observation.transfer_rx) : '—'}
         </dd>
       </div>
       <div>
-        <dt>Sent by server</dt>
+        <dt>Interface TX · sent by server</dt>
         <dd>
           {data.observation ? formatBytes(data.observation.transfer_tx) : '—'}
         </dd>
@@ -232,6 +324,8 @@ function PeerConfigTemplate({
         This is a configuration template, not a ready-to-import client file.
         Replace &lt;YOUR_PRIVATE_KEY&gt; locally with your retained private key
         before importing. The API cannot recover a generated private key.
+        {config.data?.config.includes('<YOUR_PRESHARED_KEY>') &&
+          ' Replace <YOUR_PRESHARED_KEY> with the PSK you saved. The API cannot recover it.'}
       </div>
       {config.isPending && (
         <div className="loading-inline">
@@ -252,7 +346,7 @@ function PeerConfigTemplate({
           </Button>
         </>
       )}
-      {config.data && (
+      {config.isSuccess && (
         <>
           <pre tabIndex={0}>{config.data.config}</pre>
           <div className="button-row">

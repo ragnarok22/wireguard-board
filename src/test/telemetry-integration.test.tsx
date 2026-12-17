@@ -1,51 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import { ServerDashboard } from '@/features/dashboard/server-dashboard'
+import { describe, expect, it } from 'vitest'
+import { renderDashboard as setup } from './render-dashboard'
 import { proxyPath } from './proxy-fixtures'
-import {
-  health,
-  jsonResponse,
-  live,
-  peer,
-  server,
-  serverInfo,
-  systemInfo,
-  vpnStats,
-} from './api-fixtures'
-
-function setup(overrides: Record<string, () => Response> = {}) {
-  const mock = vi.fn(async (input: string) => {
-    const path = new URL(proxyPath(input), 'http://localhost').pathname
-    if (overrides[path]) return overrides[path]()
-    if (path === '/v1/system') return jsonResponse(systemInfo)
-    if (path === '/v1/stats') return jsonResponse(vpnStats)
-    if (path === '/v1/server') return jsonResponse(serverInfo)
-    if (path === '/v1/peers')
-      return jsonResponse({ items: [peer], next_cursor: null })
-    return path === '/livez' ? jsonResponse(live) : jsonResponse(health)
-  })
-  vi.stubGlobal('fetch', mock)
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
-  client.setQueryData(['releases'], {
-    api: { status: 'none' },
-    board: { status: 'none' },
-  })
-  render(
-    <QueryClientProvider client={client}>
-      <ServerDashboard
-        server={server}
-        onSettings={vi.fn()}
-        onLock={vi.fn()}
-        onNotice={vi.fn()}
-      />
-    </QueryClientProvider>,
-  )
-  return { mock, client }
-}
+import { jsonResponse, server, systemInfo, vpnStats } from './api-fixtures'
 
 describe('dashboard telemetry', () => {
   it('uses API-wide aggregates rather than peer-list sums and displays system scope and capacity', async () => {

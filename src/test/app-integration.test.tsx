@@ -19,8 +19,12 @@ import {
   systemInfo,
   vpnStats,
   peer,
+  peerStats,
+  preparation,
+  presharedKey,
   privateKey,
   publicKey,
+  serverKey,
   server,
 } from './api-fixtures'
 
@@ -57,6 +61,8 @@ function mockApi() {
       if (new Headers(options?.headers).get('X-API-Token') !== 'session-secret')
         return jsonResponse({ detail: 'Invalid token' }, 403)
       if (url.pathname === '/v1/system') return jsonResponse(systemInfo)
+      if (url.pathname === `/v1/peers/${peer.id}/stats`)
+        return jsonResponse(peerStats)
       if (url.pathname === '/v1/stats')
         return jsonResponse({
           ...vpnStats,
@@ -303,6 +309,129 @@ describe('workspace workflows', () => {
 })
 
 describe('one-time peer configuration', () => {
+  it('keeps an external PSK profile local, preserves MTU and never offers a QR with a placeholder', async () => {
+    const mock = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          ...createdPeer,
+          peer: { ...peer, psk_enabled: true },
+          private_key: null,
+          client_config: preparation.client_config,
+        },
+        201,
+      ),
+    )
+    vi.stubGlobal('fetch', mock)
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const { client, unmount } = renderApp(
+      <CreatePeerDialog server={server} onClose={vi.fn()} />,
+    )
+    await user.click(screen.getByText('Advanced options'))
+    await user.type(screen.getByLabelText(/Public key/), publicKey)
+    await user.selectOptions(screen.getByLabelText(/Preshared key/), 'enabled')
+    await user.click(screen.getByRole('button', { name: 'Create peer' }))
+    await screen.findByText(/Save this one-time preshared key/)
+    expect(JSON.parse(mock.mock.calls[0][1].body)).toEqual({
+      key_mode: 'external',
+      public_key: publicKey,
+      use_psk: true,
+    })
+    expect(
+      screen.queryByTitle('WireGuard client configuration'),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy config' }))
+    expect(copy).toHaveBeenCalledWith(preparation.client_config)
+    expect(mock).toHaveBeenCalledOnce()
+    unmount()
+    await waitFor(() =>
+      expect(client.getMutationCache().getAll()).toHaveLength(0),
+    )
+    expect(
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(presharedKey)
+    expect(localStorage.length).toBe(0)
+  })
+  it('keeps a disabled PSK choice on an exact retry and explains a recovered but unapplied peer', async () => {
+    const mock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ...createdPeer,
+          peer: { ...peer, applied: false, observation: null },
+          replayed: true,
+          private_key: null,
+          client_config: null,
+        }),
+      )
+    vi.stubGlobal('fetch', mock)
+    const user = userEvent.setup()
+    renderApp(<CreatePeerDialog server={server} onClose={vi.fn()} />)
+    await user.click(screen.getByText('Advanced options'))
+    await user.selectOptions(screen.getByLabelText(/Preshared key/), 'disabled')
+    await user.click(screen.getByRole('button', { name: 'Create peer' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Retry same request' }),
+    )
+    await screen.findByText(/live WireGuard state is unverified/)
+    expect(JSON.parse(mock.mock.calls[0][1].body)).toEqual({
+      key_mode: 'generated',
+      use_psk: false,
+    })
+    expect(mock.mock.calls[0][1].body).toBe(mock.mock.calls[1][1].body)
+    expect(screen.queryByText('Your peer is ready')).not.toBeInTheDocument()
+  })
+  it('explains recovery when the external peer’s original PSK is lost', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          ...createdPeer,
+          peer: { ...peer, psk_enabled: true },
+          replayed: true,
+          private_key: null,
+          client_config: null,
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderApp(<CreatePeerDialog server={server} onClose={vi.fn()} />)
+    await user.click(screen.getByText('Advanced options'))
+    await user.type(screen.getByLabelText(/Public key/), publicKey)
+    await user.click(screen.getByRole('button', { name: 'Create peer' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'disable the PSK and prepare a replacement',
+    )
+    expect(
+      screen.queryByText(/using the configuration template/),
+    ).not.toBeInTheDocument()
+  })
+  it.each(['A'.repeat(43) + '=', serverKey])(
+    'rejects an unusable external public key %s',
+    async (key) => {
+      const mock = vi.fn()
+      vi.stubGlobal('fetch', mock)
+      const user = userEvent.setup()
+      renderApp(
+        <CreatePeerDialog
+          server={server}
+          serverPublicKey={serverKey}
+          onClose={vi.fn()}
+        />,
+      )
+      await user.click(screen.getByText('Advanced options'))
+      await user.type(screen.getByLabelText(/Public key/), key)
+      await user.click(screen.getByRole('button', { name: 'Create peer' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('nonzero public key')
+      expect(mock).not.toHaveBeenCalled()
+    },
+  )
   it('allows editing a definitively rejected request and creates a new request key', async () => {
     const mock = vi
       .fn()

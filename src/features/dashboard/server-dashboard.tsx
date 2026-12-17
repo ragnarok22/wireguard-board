@@ -20,21 +20,12 @@ import { SystemTelemetry, VpnTelemetry } from './telemetry-panels'
 import { TrackedOperations } from '@/features/peers/operation-status'
 import { MetricsDialog } from './metrics-dialog'
 import { VersionIndicator } from '@/components/version-indicator'
+import { apiCapabilities } from '@/lib/api-protocol'
 
 type ReadinessQuery = UseQueryResult<Awaited<ReturnType<typeof api.ready>>>
 type LivenessQuery = UseQueryResult<Awaited<ReturnType<typeof api.live>>>
 
-export function ServerDashboard({
-  server,
-  onSettings,
-  onLock,
-  onNotice,
-}: {
-  server: ServerConnection
-  onSettings: () => void
-  onLock: () => void
-  onNotice: (message: string) => void
-}) {
+function useDashboardQueries(server: ServerConnection) {
   const health = useQuery({
     queryKey: [...serverQueryKey(server), 'readiness'],
     queryFn: ({ signal }) => api.ready(server, signal),
@@ -55,7 +46,6 @@ export function ServerDashboard({
     queryFn: ({ signal }) => api.server(server, signal),
     refetchInterval: 15_000,
   })
-  const [dialog, setDialog] = useState<'create' | 'metrics' | Peer | null>(null)
   const stats = useQuery({
     queryKey: [...serverQueryKey(server), 'vpn-stats'],
     queryFn: ({ signal }) => api.stats(server, signal),
@@ -68,24 +58,46 @@ export function ServerDashboard({
     refetchInterval: 15_000,
     retry: false,
   })
-  const refreshing =
-    health.isFetching ||
-    peers.isFetching ||
-    info.isFetching ||
-    live.isFetching ||
-    stats.isFetching ||
-    system.isFetching
-  const canCreate = peers.isSuccess && !peers.error
-  async function refresh() {
-    await Promise.all([
-      health.refetch(),
-      peers.refetch(),
-      info.refetch(),
-      live.refetch(),
-      stats.refetch(),
-      system.refetch(),
-    ])
+  const queries = [health, peers, info, live, stats, system]
+  return {
+    health,
+    peers,
+    info,
+    live,
+    stats,
+    system,
+    refreshing: queries.some((query) => query.isFetching),
+    refresh: () => queries.forEach((query) => void query.refetch()),
+    capabilities: apiCapabilities(
+      live.data?.version ?? health.data?.version ?? stats.data?.version,
+    ),
   }
+}
+
+export function ServerDashboard({
+  server,
+  onSettings,
+  onLock,
+  onNotice,
+}: {
+  server: ServerConnection
+  onSettings: () => void
+  onLock: () => void
+  onNotice: (message: string) => void
+}) {
+  const [dialog, setDialog] = useState<'create' | 'metrics' | Peer | null>(null)
+  const {
+    health,
+    peers,
+    info,
+    live,
+    stats,
+    system,
+    refreshing,
+    refresh,
+    capabilities,
+  } = useDashboardQueries(server)
+  const canCreate = peers.isSuccess
 
   return (
     <>
@@ -123,9 +135,7 @@ export function ServerDashboard({
         liveError={live.error}
         hasPeerData={!!peers.data}
         refreshing={refreshing}
-        onRefresh={() => {
-          void refresh()
-        }}
+        onRefresh={refresh}
         onSettings={onSettings}
       />
       {info.data && (
@@ -167,9 +177,7 @@ export function ServerDashboard({
         refreshing={refreshing}
         canCreate={canCreate}
         updatedAt={peers.dataUpdatedAt}
-        onRefresh={() => {
-          void refresh()
-        }}
+        onRefresh={refresh}
         onCreate={() => setDialog('create')}
         onSelect={setDialog}
       />
@@ -183,12 +191,20 @@ export function ServerDashboard({
         </span>
       </div>
       {dialog === 'create' && (
-        <CreatePeerDialog server={server} onClose={() => setDialog(null)} />
+        <CreatePeerDialog
+          server={server}
+          serverPublicKey={info.data?.public_key}
+          supportsPsk={
+            capabilities.psk || peers.data?.[0]?.psk_enabled !== undefined
+          }
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog && typeof dialog === 'object' && (
         <PeerDetailsDialog
           server={server}
           peer={dialog}
+          supportsStats={capabilities.peerStats}
           onClose={() => setDialog(null)}
           onDeleted={onNotice}
         />

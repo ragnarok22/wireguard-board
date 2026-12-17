@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Download, KeyRound, Plus, RefreshCw } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
+import { ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { api, ApiError, errorMessage } from '@/lib/api-client'
 import type {
   CreatedPeer,
@@ -14,6 +13,7 @@ import type {
   ServerConnection,
 } from '@/lib/api-types'
 import { configFilename, downloadText } from '@/lib/client-config'
+import { ClientConfiguration } from './client-configuration'
 import {
   refreshInventory,
   trackOperation,
@@ -27,22 +27,28 @@ function creationTitle(
   status: Operation['status'] | undefined,
 ) {
   if (!created) return 'Add a peer'
-  if (status === 'complete') return 'Your peer is ready'
+  if (status === 'complete')
+    return created.replayed ? 'Peer request recovered' : 'Your peer is ready'
   if (status === 'cancelled') return 'Creation cancelled'
   return 'Peer application pending'
 }
 
 export function CreatePeerDialog({
   server,
+  serverPublicKey,
+  supportsPsk = true,
   onClose,
 }: {
   server: ServerConnection
+  serverPublicKey?: string
+  supportsPsk?: boolean
   onClose: () => void
 }) {
   const client = useQueryClient()
   const [name, setName] = useState('wireguard-client')
   const [publicKey, setPublicKey] = useState('')
   const [address, setAddress] = useState('')
+  const [psk, setPsk] = useState('default')
   const [validation, setValidation] = useState('')
   const [attempt, setAttempt] = useState<Attempt>()
   const create = useMutation({
@@ -51,12 +57,12 @@ export function CreatePeerDialog({
     retry: false,
     gcTime: 0,
     onSuccess: (created) => {
-      refreshInventory(client, server)
       if (created.operation.status === 'pending')
         trackOperation(client, server, {
           operation: created.operation,
           retryAfterMs: created.retryAfterMs,
         })
+      else refreshInventory(client, server)
     },
   })
   const created = create.data
@@ -77,6 +83,12 @@ export function CreatePeerDialog({
       setValidation('Enter a canonical 44-character WireGuard public key.')
       return
     }
+    if (key && (key === serverPublicKey || /^A{43}=$/.test(key))) {
+      setValidation(
+        'Use the device’s nonzero public key. The server’s own key cannot be used for a peer.',
+      )
+      return
+    }
     if (address.trim() && !z.ipv4().safeParse(address.trim()).success) {
       setValidation('Enter one bare IPv4 address, without a CIDR suffix.')
       return
@@ -85,6 +97,7 @@ export function CreatePeerDialog({
       ? { key_mode: 'external', public_key: key }
       : { key_mode: 'generated' }
     if (address.trim()) input.address = address.trim()
+    if (supportsPsk && psk !== 'default') input.use_psk = psk === 'enabled'
     const next = { input, requestKey: crypto.randomUUID() }
     setAttempt(next)
     create.mutate(next)
@@ -117,7 +130,8 @@ export function CreatePeerDialog({
             <div className="notice notice-subtle">
               <KeyRound size={18} />
               <span>
-                Keys and an available VPN address are generated automatically.
+                Leave the advanced fields empty to generate a key pair and
+                assign a free address.
               </span>
             </div>
             <details className="advanced">
@@ -132,10 +146,27 @@ export function CreatePeerDialog({
                     placeholder="Use your own public key"
                   />
                   <span className="field-hint">
-                    Keep your private key on the device. Use the configuration
-                    template in peer details.
+                    Keep the private key on your device. Add it locally before
+                    importing the profile.
                   </span>
                 </label>
+                {supportsPsk && (
+                  <label className="field">
+                    Preshared key (PSK)
+                    <select
+                      value={psk}
+                      onChange={(event) => setPsk(event.target.value)}
+                    >
+                      <option value="default">Server default</option>
+                      <option value="enabled">Enable PSK</option>
+                      <option value="disabled">Disable PSK</option>
+                    </select>
+                    <span className="field-hint">
+                      A PSK adds a shared secret to the key pair. Save it from
+                      the first response, even with your own public key.
+                    </span>
+                  </label>
+                )}
                 <label className="field">
                   VPN address <span className="optional">optional</span>
                   <input
@@ -193,25 +224,29 @@ function CreatePeerActions({
   onEdit: () => void
   onClose: () => void
 }) {
+  const rejected =
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    ![408, 429].includes(error.status)
   return (
     <>
       {error && (
         <ErrorNotice
-          message={`${errorMessage(error)} Retry this same request to recover its peer and operation identity. Generated credentials cannot be recovered if the first response was lost.`}
+          message={
+            rejected
+              ? errorMessage(error)
+              : `${errorMessage(error)} Retry this same request to recover its peer and operation identity. One-time credentials cannot be recovered if the first response was lost.`
+          }
         />
       )}
-      {error instanceof ApiError &&
-        error.status >= 400 &&
-        error.status < 500 && (
-          <Button variant="outline" onClick={onEdit}>
-            Edit request
-          </Button>
-        )}
       <div className="dialog-actions">
         <Button variant="outline" disabled={pending} onClick={onClose}>
           Cancel
         </Button>
-        {attempt && error ? (
+        {rejected ? (
+          <Button onClick={onEdit}>Edit request</Button>
+        ) : attempt && error ? (
           <Button disabled={pending} onClick={() => onRetry(attempt)}>
             <RefreshCw />
             Retry same request
@@ -255,7 +290,18 @@ function CreatedPeerResult({
               : 'Application pending'}
         </span>
         <code>{created.peer.address}/32</code>
+        {created.peer.psk_enabled !== undefined && (
+          <span className="activity-tag">
+            PSK {created.peer.psk_enabled ? 'on' : 'off'}
+          </span>
+        )}
       </div>
+      {status === 'complete' && created.replayed && !created.peer.applied && (
+        <div className="notice">
+          The original operation completed, but the live WireGuard state is
+          unverified. Check peer details before using this tunnel.
+        </div>
+      )}
       {status === 'pending' && (
         <div className="notice" role="status">
           <Spinner />
@@ -284,12 +330,14 @@ function CreatedPeerResult({
           </Button>
         </>
       )}
-      <CreatedPeerConfiguration
-        created={created}
-        status={status}
-        attempt={attempt}
-        name={name}
-      />
+      {status !== 'cancelled' && (
+        <CreatedPeerConfiguration
+          created={created}
+          status={status}
+          attempt={attempt}
+          name={name}
+        />
+      )}
       <details className="advanced">
         <summary>Peer identity</summary>
         <code className="full-key">{created.peer.id}</code>
@@ -317,9 +365,15 @@ function CreatedPeerConfiguration({
   name: string
 }) {
   const config = created.client_config
-  if (created.replayed && !config && attempt?.input.key_mode === 'generated') {
+  const external = attempt?.input.key_mode === 'external'
+  if (created.replayed && !external) {
     return (
       <ErrorNotice message="The request was recovered, but its one-time private key is no longer available. Revoke this peer, wait for completed revocation, then create a replacement with a new request key." />
+    )
+  }
+  if (external && created.peer.psk_enabled && (created.replayed || !config)) {
+    return (
+      <ErrorNotice message="The one-time preshared key is unavailable. If you lost it, wait for the peer to become active, then disable the PSK and prepare a replacement in peer details. Keep your device’s private key." />
     )
   }
   if (config) {
@@ -328,33 +382,16 @@ function CreatedPeerConfiguration({
         <div className="notice">
           <KeyRound size={18} />
           <span>
-            Save this configuration before closing. The API returns the private
-            key only once.
+            {external
+              ? 'Save this one-time preshared key before closing. Replace <YOUR_PRIVATE_KEY> locally with your device’s private key before importing.'
+              : `Save this configuration before closing. The API returns the private key${created.peer.psk_enabled ? ' and preshared key' : ''} only once.`}
           </span>
         </div>
-        <div
-          className={`config-preview ${status !== 'complete' ? 'config-pending' : ''}`}
+        <ClientConfiguration
+          config={config}
+          filename={configFilename(name)}
+          ready={!external && !!created.private_key && status === 'complete'}
         >
-          {status === 'complete' && (
-            <div className="qr-panel">
-              <QRCodeSVG
-                value={config}
-                size={176}
-                marginSize={2}
-                level="M"
-                title="WireGuard client configuration"
-              />
-              <span>Scan with the WireGuard app</span>
-            </div>
-          )}
-          <pre tabIndex={0}>{config}</pre>
-        </div>
-        <div className="button-row">
-          <Button onClick={() => downloadText(config, configFilename(name))}>
-            <Download />
-            Download .conf
-          </Button>
-          <CopyButton text={config} label="Copy config" />
           <Button
             variant="outline"
             onClick={() =>
@@ -367,7 +404,7 @@ function CreatedPeerConfiguration({
             <Download />
             Save creation response
           </Button>
-        </div>
+        </ClientConfiguration>
       </>
     )
   }

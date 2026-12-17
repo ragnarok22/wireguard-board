@@ -1,6 +1,7 @@
 import type {
   Operation,
   Peer,
+  PeerStats,
   ServerConnection,
   SystemInfo,
   VpnStats,
@@ -16,6 +17,16 @@ export const server: ServerConnection = {
 export const publicKey = 'a'.repeat(42) + 'A='
 export const privateKey = 'b'.repeat(42) + 'A='
 export const serverKey = 'c'.repeat(42) + 'A='
+export const presharedKey = 'p'.repeat(42) + 'A='
+export const peerStats: PeerStats = {
+  last_handshake_at: 1800000000,
+  last_seen_at: 1800000045.25,
+  rx_bytes_total: 12 * 1024 ** 3,
+  tx_bytes_total: 50 * 1024 ** 3,
+  rx_bytes_per_second: 0,
+  tx_bytes_per_second: null,
+  recently_active: true,
+}
 export const peer: Peer = {
   id: '79a94a53-c94a-46c7-ab91-bc52196c1355',
   public_key: publicKey,
@@ -23,6 +34,7 @@ export const peer: Peer = {
   state: 'active',
   created_at: 1800000000,
   applied: true,
+  psk_enabled: false,
   observation: {
     public_key: publicKey,
     allowed_ips: ['10.13.13.2/32'],
@@ -137,6 +149,12 @@ export const configTemplate = clientConfig.replace(
   privateKey,
   '<YOUR_PRIVATE_KEY>',
 )
+export const preparation = {
+  preparation_id: 'aa6bb330-453e-47b7-947e-73d18b20b11e',
+  client_config: configTemplate
+    .replace('DNS =', 'MTU = 1340\nDNS =')
+    .replace('Endpoint =', `PresharedKey = ${presharedKey}\nEndpoint =`),
+}
 export const createdPeer = {
   peer,
   operation,

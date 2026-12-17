@@ -6,6 +6,54 @@ import { api, errorMessage, serverQueryKey } from '@/lib/api-client'
 import type { ServerConnection } from '@/lib/api-types'
 import { downloadText } from '@/lib/client-config'
 
+const networkMetrics = [
+  ['interface_mtu_bytes', 'Interface MTU (bytes)'],
+  ['netns_ipv4_forwarded_datagrams_total', 'Forwarded datagrams'],
+  ['netns_ipv4_fragmentations_total', 'IPv4 fragmentations'],
+  ['netns_ipv4_fragmentation_failures_total', 'Fragmentation failures'],
+  ['netns_ipv4_fragments_created_total', 'Fragments created'],
+  ['netns_ipv4_reassembly_failures_total', 'Reassembly failures'],
+  ['netns_tcp_retransmitted_segments_total', 'Local TCP retransmissions'],
+] as const
+
+function NetworkMetrics({ text }: { text: string }) {
+  // The API exports these series without labels. Preserve the raw scrape below.
+  const values = new Map<string, number>()
+  for (const line of text.split('\n')) {
+    const match = /^wireguard_(interface_mtu_bytes|netns_\w+)\s+(\S+)\s*$/.exec(
+      line,
+    )
+    if (!match) continue
+    const value = Number(match[2])
+    if (Number.isInteger(value) && value >= 0) values.set(match[1], value)
+  }
+  if (!values.size) return null
+  return (
+    <section className="network-metrics" aria-label="Network metrics">
+      <div className="telemetry-heading">
+        <h3>Network namespace</h3>
+        <span>
+          {values.get('netns_stats_available') === 1
+            ? 'Counters available'
+            : 'Partial counters'}
+        </span>
+      </div>
+      <dl className="telemetry-details">
+        {networkMetrics.map(([name, label]) => (
+          <div key={name}>
+            <dt>{label}</dt>
+            <dd>{values.get(name)?.toLocaleString('en') ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="telemetry-footnote">
+        Counters reset when the namespace is recreated. TCP retransmissions
+        cover local sockets only.
+      </p>
+    </section>
+  )
+}
+
 export function MetricsDialog({
   server,
   onClose,
@@ -28,8 +76,8 @@ export function MetricsDialog({
     >
       <div className="dialog-body">
         <div className="notice">
-          These are cumulative metrics, not traffic rates. NaN and -1 indicate
-          unavailable observations or pending counts.
+          This snapshot contains gauges and cumulative counters. NaN and -1
+          indicate unavailable observations or pending counts.
         </div>
         {metrics.isPending && (
           <div className="loading-inline">
@@ -38,9 +86,9 @@ export function MetricsDialog({
           </div>
         )}
         {metrics.error && <ErrorNotice message={errorMessage(metrics.error)} />}
-        {metrics.data !== undefined && (
+        {metrics.isSuccess && (
           <>
-            <pre tabIndex={0}>{metrics.data}</pre>
+            <NetworkMetrics text={metrics.data} />
             <div className="button-row">
               <CopyButton text={metrics.data} label="Copy metrics" />
               <Button
@@ -52,6 +100,7 @@ export function MetricsDialog({
                 Download metrics
               </Button>
             </div>
+            <pre tabIndex={0}>{metrics.data}</pre>
           </>
         )}
         <div className="dialog-actions">

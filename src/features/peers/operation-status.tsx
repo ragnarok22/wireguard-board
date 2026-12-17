@@ -1,6 +1,12 @@
 import { Button } from '@/components/ui/button'
 import { ErrorNotice, Spinner } from '@/components/ui/feedback'
-import { useOperation, useTrackedOperations } from '@/hooks/use-operations'
+import {
+  type PendingPsk,
+  useOperation,
+  usePendingPsks,
+  usePskProgress,
+  useTrackedOperations,
+} from '@/hooks/use-operations'
 import { errorMessage } from '@/lib/api-client'
 import type { OperationResponse, ServerConnection } from '@/lib/api-types'
 
@@ -51,9 +57,40 @@ function OperationStatus({
   )
 }
 
+function PskStatus({
+  server,
+  change,
+}: {
+  server: ServerConnection
+  change: PendingPsk
+}) {
+  const query = usePskProgress(server, change)
+  const { address, enabled } = change
+  return (
+    <div className="notice" role="status">
+      <Spinner />
+      <div>
+        <strong>
+          PSK {enabled ? 'activation' : 'removal'} pending · {address}
+        </strong>
+        <div>Waiting for WireGuard to apply the change.</div>
+        {query.error && <ErrorNotice message={errorMessage(query.error)} />}
+      </div>
+      <Button
+        variant="outline"
+        disabled={query.isFetching}
+        onClick={() => void query.refetch()}
+      >
+        Check peer
+      </Button>
+    </div>
+  )
+}
+
 export function TrackedOperations({ server }: { server: ServerConnection }) {
   const operations = useTrackedOperations(server)
-  return operations.length > 0 ? (
+  const changes = usePendingPsks(server)
+  return operations.length > 0 || changes.length > 0 ? (
     <section aria-label="Operation progress">
       {operations.map((item) => (
         <OperationStatus
@@ -61,6 +98,9 @@ export function TrackedOperations({ server }: { server: ServerConnection }) {
           server={server}
           initial={item}
         />
+      ))}
+      {changes.map((change) => (
+        <PskStatus key={change.id} server={server} change={change} />
       ))}
     </section>
   ) : null

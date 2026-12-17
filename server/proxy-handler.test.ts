@@ -142,6 +142,8 @@ describe('bounded API routing', () => {
     `/v1/peers?limit=100&after=${peer.id}`,
     `/v1/peers/${peer.id}`,
     `/v1/peers/${peer.id}/config-template`,
+    `/v1/peers/${peer.id}/stats`,
+    `/v1/peers/${peer.id}/stats?activity_window_seconds=3600`,
     `/v1/operations/${peer.id}`,
   ])('accepts GET %s', (path) => {
     expect(validateRoute(path, 'GET').path).toBe(path)
@@ -159,6 +161,12 @@ describe('bounded API routing', () => {
     '/v1/peers?limit=1&limit=2',
     '/v1/peers?after=invalid',
     '/v1/stats?handshake_window_seconds=3601',
+    `/v1/peers/${peer.id}/stats?activity_window_seconds=0`,
+    `/v1/peers/${peer.id}/stats?activity_window_seconds=3601`,
+    `/v1/peers/${peer.id}/stats?activity_window_seconds=1.5`,
+    `/v1/peers/${peer.id}/stats?handshake_window_seconds=60`,
+    `/v1/peers/${peer.id}/psk`,
+    `/v1/peers/${peer.id}/psk/prepare`,
     '/livez#fragment',
     '/livez??extra',
     '',
@@ -178,6 +186,72 @@ describe('bounded API routing', () => {
 })
 
 describe('proxy request contract', () => {
+  const pskPath = `/v1/peers/${peer.id}/psk`
+  const activation = JSON.stringify({
+    preparation_id: createdPeer.operation.id,
+  })
+  it.each([
+    ['POST', `${pskPath}/prepare`, undefined],
+    ['PUT', pskPath, activation],
+    ['DELETE', pskPath, undefined],
+  ] as const)(
+    'forwards authenticated %s %s without creation headers',
+    async (method, path, body) => {
+      const send = vi.fn<SendUpstream>(async () =>
+        upstream({ ...peer, psk_enabled: true }, 202, { 'Retry-After': '8' }),
+      )
+      const response = await handleProxy(
+        request(path, {
+          method,
+          body,
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': 'unused',
+          },
+        }),
+        { resolve, send },
+      )
+      expect(response.status).toBe(202)
+      expect(response.headers.get('Retry-After')).toBe('8')
+      expect(response.headers.get('Cache-Control')).toBe('no-store')
+      const [input] = send.mock.calls[0]
+      expect(input.url.pathname).toBe(`/api${path}`)
+      expect(input.method).toBe(method)
+      expect(input.headers['X-API-Token']).toBe('test-token')
+      expect(input.headers['Idempotency-Key']).toBeUndefined()
+      expect(input.headers['Content-Type']).toBe(
+        body ? 'application/json' : undefined,
+      )
+      expect(input.body && Buffer.from(input.body).toString()).toBe(body)
+    },
+  )
+  it.each([
+    ['POST', pskPath, undefined],
+    ['POST', `${pskPath}/prepare`, '{}'],
+    ['DELETE', `${pskPath}/prepare`, undefined],
+    ['DELETE', pskPath, '{}'],
+    ['PUT', pskPath, undefined],
+    ['PUT', `${pskPath}?force=1`, activation],
+    ['PUT', pskPath, '{"preparation_id":"invalid"}'],
+    ['PUT', pskPath, `{"preparation_id":"${peer.id}","psk":"secret"}`],
+    ['PUT', `/v1/peers/${peer.id}`, activation],
+  ])(
+    'rejects unexpected PSK routes or bodies: %s %s',
+    async (method, path, body) => {
+      const send = vi.fn()
+      const response = await handleProxy(
+        request(path, {
+          method,
+          body,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+        { resolve, send },
+      )
+      expect([400, 405]).toContain(response.status)
+      expect(send).not.toHaveBeenCalled()
+      expect(await response.text()).not.toContain('secret')
+    },
+  )
   it.each(['empty-string', 'empty-stream'])(
     'forwards a bodyless DELETE represented by %s',
     async (mode) => {

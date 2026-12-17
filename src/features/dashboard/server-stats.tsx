@@ -1,10 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight, Radio, Users } from 'lucide-react'
 import type { VpnStats } from '@/lib/api-types'
-import { formatBytes } from '@/lib/formatters'
-
-function rate(value?: number | null) {
-  return value == null ? '—' : `${formatBytes(value)}/s`
-}
+import { formatBytes, formatRate } from '@/lib/formatters'
 
 export function ServerStats({ stats }: { stats?: VpnStats }) {
   const cards = [
@@ -24,7 +20,7 @@ export function ServerStats({ stats }: { stats?: VpnStats }) {
     },
     {
       label: 'Receive rate',
-      value: rate(stats?.traffic.rx_bytes_per_second),
+      value: formatRate(stats?.traffic.rx_bytes_per_second),
       description: stats
         ? `${formatBytes(stats.traffic.rx_bytes)} received by server`
         : 'Waiting for VPN telemetry',
@@ -32,7 +28,7 @@ export function ServerStats({ stats }: { stats?: VpnStats }) {
     },
     {
       label: 'Send rate',
-      value: rate(stats?.traffic.tx_bytes_per_second),
+      value: formatRate(stats?.traffic.tx_bytes_per_second),
       description: stats
         ? `${formatBytes(stats.traffic.tx_bytes)} sent by server`
         : 'Waiting for VPN telemetry',

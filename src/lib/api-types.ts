@@ -13,13 +13,15 @@ export type ServerConnection = ServerMetadata & {
 }
 
 const counter = z.number().int().nonnegative()
+// Traffic can exceed Number.MAX_SAFE_INTEGER. Display it in rounded IEC units.
+const byteCount = z.number().nonnegative().refine(Number.isInteger)
 export const observationSchema = z.object({
   public_key: z.string().min(1),
   allowed_ips: z.array(z.string()),
   endpoint: z.string().nullable(),
   latest_handshake: counter.nullable(),
-  transfer_rx: counter,
-  transfer_tx: counter,
+  transfer_rx: byteCount,
+  transfer_tx: byteCount,
   persistent_keepalive: counter,
 })
 export const peerSchema = z.object({
@@ -29,6 +31,7 @@ export const peerSchema = z.object({
   state: z.enum(['pending', 'active', 'deleting']),
   created_at: z.number().finite().nonnegative(),
   applied: z.boolean(),
+  psk_enabled: z.boolean().optional(), // Absent on pre-0.10 nodes.
   observation: observationSchema.nullable(),
 })
 export const peersSchema = z.object({
@@ -60,6 +63,19 @@ export const serverInfoSchema = z.object({
 })
 export type ServerInfo = z.infer<typeof serverInfoSchema>
 const measurement = z.number().finite().nonnegative()
+const rates = {
+  rx_bytes_per_second: measurement.nullable(),
+  tx_bytes_per_second: measurement.nullable(),
+}
+export const peerStatsSchema = z.object({
+  last_handshake_at: counter.nullable(),
+  last_seen_at: measurement.nullable(),
+  rx_bytes_total: byteCount,
+  tx_bytes_total: byteCount,
+  ...rates,
+  recently_active: z.boolean(),
+})
+export type PeerStats = z.infer<typeof peerStatsSchema>
 const sampleSchema = z.object({
   sampled_at: measurement,
   age_seconds: measurement,
@@ -86,10 +102,9 @@ export const vpnStatsSchema = z.object({
   }),
   traffic: z.object({
     scope: z.literal('current_interface'),
-    rx_bytes: counter,
-    tx_bytes: counter,
-    rx_bytes_per_second: measurement.nullable(),
-    tx_bytes_per_second: measurement.nullable(),
+    rx_bytes: byteCount,
+    tx_bytes: byteCount,
+    ...rates,
   }),
   pool: z.object({
     network: z.string(),
@@ -165,12 +180,24 @@ export const createdPeerSchema = z.object({
 export const configTemplateSchema = z.object({
   config: z.string().min(1),
 })
+export const pskPreparationSchema = z.object({
+  preparation_id: z.uuid(),
+  client_config: z
+    .string()
+    .includes('<YOUR_PRIVATE_KEY>')
+    .regex(/^PresharedKey = [A-Za-z0-9+/]{43}=$/m),
+})
+export const pskPeerSchema = peerSchema.extend({ psk_enabled: z.boolean() })
+export type PskChange = {
+  peer: z.infer<typeof pskPeerSchema>
+  retryAfterMs: number
+}
 export type CreatedPeer = z.infer<typeof createdPeerSchema> & {
   retryAfterMs: number
 }
-export type PeerInput =
-  | { key_mode: 'generated'; address?: string }
-  | { key_mode: 'external'; public_key: string; address?: string }
+export type PeerInput = { address?: string; use_psk?: boolean } & (
+  { key_mode: 'generated' } | { key_mode: 'external'; public_key: string }
+)
 
 export function normalizeApiUrl(value: string): string {
   let url: URL

@@ -4,7 +4,7 @@ import {
   resolvePublicTarget,
   type ResolveHost,
 } from './public-target.ts'
-import { validateRoute } from './proxy-route.ts'
+import { validateRoute, uuidValue, type RequestBody } from './proxy-route.ts'
 import { sendUpstream, type SendUpstream } from './upstream-request.ts'
 
 export const maxRequestBytes = 16 * 1024
@@ -12,25 +12,26 @@ export const maxRequestBytes = 16 * 1024
 async function readBody(
   request: Request,
   signal: AbortSignal,
+  kind: RequestBody,
 ): Promise<Uint8Array | undefined> {
-  const creation = request.method === 'POST'
+  const requiresJson = kind !== 'none'
   if (
-    creation &&
+    requiresJson &&
     request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !==
       'application/json'
   )
     throw new ProxyError(
       415,
       'proxy_invalid_body',
-      'Peer creation requires a JSON request body.',
+      'This route requires a JSON request body.',
     )
   const reader = request.body?.getReader()
-  if (!reader && !creation) return undefined
+  if (!reader && !requiresJson) return undefined
   if (!reader)
     throw new ProxyError(
       400,
       'proxy_invalid_body',
-      'Peer creation requires a JSON request body.',
+      'This route requires a JSON request body.',
     )
   const chunks: Uint8Array[] = []
   const cancel = () => {
@@ -43,12 +44,12 @@ async function readBody(
     while (true) {
       const chunk = await reader.read()
       if (chunk.done) break
-      if (!creation && chunk.value.byteLength > 0) {
+      if (!requiresJson && chunk.value.byteLength > 0) {
         void reader.cancel().catch(() => {})
         throw new ProxyError(
           400,
           'proxy_invalid_body',
-          'Only peer creation accepts a request body.',
+          'This route does not accept a request body.',
         )
       }
       if (chunk.value.byteLength === 0) continue
@@ -67,17 +68,31 @@ async function readBody(
     signal.removeEventListener('abort', cancel)
     reader.releaseLock()
   }
-  if (!creation) return undefined
+  if (!requiresJson) return undefined
   const body = Buffer.concat(chunks)
   try {
     const value: unknown = JSON.parse(body.toString('utf8'))
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('Invalid object')
+    if (kind === 'activate') {
+      if (
+        Object.keys(value).length !== 1 ||
+        !('preparation_id' in value) ||
+        typeof value.preparation_id !== 'string' ||
+        !uuidValue.test(value.preparation_id)
+      )
+        throw new Error('Invalid preparation ID')
+      return Buffer.from(
+        JSON.stringify({ preparation_id: value.preparation_id }),
+      )
+    }
   } catch {
     throw new ProxyError(
       400,
       'proxy_invalid_body',
-      'Peer creation requires a valid JSON object.',
+      kind === 'activate'
+        ? 'PSK activation requires only a preparation_id UUID.'
+        : 'Peer creation requires a valid JSON object.',
     )
   }
   return body
@@ -139,18 +154,18 @@ export async function handleProxy(
         )
       headers['X-API-Token'] = token
     }
-    if (request.method === 'POST') {
+    if (route.body === 'create') {
       const key = request.headers.get('Idempotency-Key')
-      if (!key || key.length > 200)
+      if (!key || !/^[A-Za-z0-9_.:-]{1,128}$/.test(key))
         throw new ProxyError(
           400,
           'proxy_idempotency_required',
           'Peer creation requires an Idempotency-Key.',
         )
       headers['Idempotency-Key'] = key
-      headers['Content-Type'] = 'application/json'
     }
-    const body = await withSignal(readBody(request, signal), signal)
+    if (route.body !== 'none') headers['Content-Type'] = 'application/json'
+    const body = await withSignal(readBody(request, signal, route.body), signal)
     const address = await withSignal(
       resolvePublicTarget(target, dependencies.resolve),
       signal,

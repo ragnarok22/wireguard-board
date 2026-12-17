@@ -49,6 +49,14 @@ function PeerRow({
               {peer.address}/32
             </button>
             <span className="mono">{shortKey(peer.public_key)}</span>
+            {peer.psk_enabled !== undefined && (
+              <span
+                className={`psk-label ${peer.psk_enabled && peer.applied ? 'enabled' : ''}`}
+              >
+                PSK {peer.psk_enabled ? 'on' : 'off'}
+                {!peer.applied && ' · unverified'}
+              </span>
+            )}
           </div>
         </div>
       </td>
@@ -196,7 +204,7 @@ export function PeerList({
             Peers{' '}
             <span className="count-tag">{peers ? peers.length : '—'}</span>
           </h2>
-          <p>A little less configuration. A lot more connection.</p>
+          <p>Interface counters shown here. Open a peer for details.</p>
         </div>
         <Button variant="outline" onClick={onRefresh} disabled={refreshing}>
           {refreshing ? <Spinner /> : <RefreshCw />}Refresh
@@ -221,6 +229,7 @@ export function PeerList({
             <option value="all">All activity</option>
             <option value="recent">Recently active</option>
             <option value="idle">Idle / never seen</option>
+            <option value="active">Active peers</option>
             <option value="pending">Pending application</option>
             <option value="deleting">Deleting</option>
             <option value="unavailable">Unavailable / not applied</option>
@@ -233,7 +242,7 @@ export function PeerList({
             <thead>
               <tr>
                 <th scope="col">Peer / VPN address</th>
-                <th scope="col">Activity</th>
+                <th scope="col">Handshake activity</th>
                 <th scope="col">Last handshake</th>
                 <th scope="col">Received / Sent</th>
                 <th scope="col">

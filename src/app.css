@@ -806,7 +806,8 @@ section[aria-label='Operation progress'] {
 .filter-field {
   margin-left: auto;
 }
-.filter-field select {
+.filter-field select,
+.usage-actions select {
   border: 1px solid var(--border);
   border-radius: 6px;
   height: 35px;
@@ -869,6 +870,16 @@ section[aria-label='Operation progress'] {
   font-size: 9px;
   color: var(--text-muted);
   margin-top: 3px;
+}
+.psk-label {
+  display: block;
+  font-size: 10px;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+.psk-label.enabled {
+  color: var(--primary);
+  font-weight: 600;
 }
 .peer-link {
   border: 0;
@@ -1090,7 +1101,8 @@ fieldset {
   font-weight: 550;
   color: #486453;
 }
-.field input {
+.field input,
+.field select {
   width: 100%;
   background: #fff;
   border: 1px solid #dce5de;
@@ -1121,6 +1133,7 @@ fieldset {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   justify-content: flex-end;
   padding-top: 9px;
@@ -1145,6 +1158,7 @@ fieldset {
 }
 .created-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   font-size: 12px;
@@ -1171,7 +1185,7 @@ fieldset {
   gap: 17px;
 }
 .config-preview.config-pending {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 .qr-panel {
   display: flex;
@@ -1217,7 +1231,7 @@ pre {
 }
 .detail-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
   margin: 0;
 }
@@ -1236,6 +1250,71 @@ pre {
   display: flex;
   flex-direction: column;
   gap: 17px;
+}
+.psk-summary,
+.psk-summary > div,
+.usage-actions,
+.psk-confirm,
+.usage-totals dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.psk-confirm {
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+.psk-summary,
+.psk-summary > div {
+  flex-wrap: wrap;
+}
+.psk-summary {
+  justify-content: space-between;
+}
+.peer-usage {
+  display: grid;
+  gap: 15px;
+  padding: 16px;
+  background: #f7faf8;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.network-metrics h3,
+.peer-usage h3,
+.psk-summary strong {
+  font-weight: 600;
+}
+.peer-usage .telemetry-heading {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.usage-actions select {
+  height: 30px;
+  padding-right: 8px;
+}
+.usage-totals dt {
+  gap: 4px;
+  font-size: 11px;
+}
+.usage-totals dd {
+  font-variant-numeric: tabular-nums;
+}
+.usage-totals strong {
+  display: inline-block;
+  color: var(--primary);
+  margin-right: 6px;
+  font-size: 19px;
+  font-weight: 550;
+  letter-spacing: -0.4px;
+}
+.usage-activity {
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr));
+  gap: 12px;
+}
+.peer-usage .notice {
+  flex-wrap: wrap;
 }
 .skip-link {
   position: absolute;
