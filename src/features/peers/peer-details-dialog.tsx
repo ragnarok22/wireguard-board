@@ -1,21 +1,37 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, FileCode2, KeyRound, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
+import {
+  Download,
+  FileCode2,
+  KeyRound,
+  Pause,
+  Play,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { api, errorMessage, serverQueryKey } from '@/lib/api-client'
-import type { Peer, ServerConnection } from '@/lib/api-types'
+import type { AccessAction, Peer, ServerConnection } from '@/lib/api-types'
+import { accessVerified } from '@/lib/api-protocol'
 import { downloadText } from '@/lib/client-config'
 import { formatBytes, handshakeLabel, shortKey } from '@/lib/formatters'
 import {
-  clearPendingPsk,
-  type PendingPsk,
+  clearPendingPeerChange,
+  type PendingPeerChange,
   peerQueryKey,
   refreshInventory,
   trackOperation,
-  usePendingPsks,
+  usePendingPeerChanges,
 } from '@/hooks/use-operations'
+import { AccessDialog, AccessStatus } from './peer-access'
+import { EditPeerDialog, PeerProfile } from './peer-metadata'
 import { PeerUsage } from './peer-usage'
 import { PskDialog } from './psk-dialog'
 
@@ -23,8 +39,15 @@ type PeerDialogProps = {
   server: ServerConnection
   peer: Peer
   supportsStats?: boolean
+  supportsManagement?: boolean
   onClose: () => void
   onDeleted: (message: string) => void
+}
+
+function accessAction(peer: Peer): AccessAction | undefined {
+  if (peer.state === 'active') return 'suspend'
+  if (peer.state === 'suspended')
+    return accessVerified(peer, 'suspend') ? 'resume' : 'suspend'
 }
 
 function DeletePeerDialog({
@@ -42,7 +65,7 @@ function DeletePeerDialog({
     onSuccess: (operation) => {
       if (operation) trackOperation(client, server, operation)
       else refreshInventory(client, server)
-      clearPendingPsk(client, server, peer.id)
+      clearPendingPeerChange(client, server, peer.id)
       client.removeQueries({
         queryKey: peerQueryKey(server, peer.id),
       })
@@ -100,19 +123,49 @@ function DeletePeerDialog({
 }
 
 export function PeerDetailsDialog(props: PeerDialogProps) {
-  const { server, peer, supportsStats = true, onClose } = props
-  const [view, setView] = useState<'details' | 'template' | 'delete' | 'psk'>(
-    'details',
-  )
+  const {
+    server,
+    peer,
+    supportsStats = true,
+    supportsManagement,
+    onClose,
+  } = props
+  const [view, setView] = useState<
+    'details' | 'template' | 'delete' | 'psk' | 'edit' | AccessAction
+  >('details')
   const [pskNotice, setPskNotice] = useState('')
-  const pending = usePendingPsks(server).find(({ id }) => id === peer.id)
+  const pending = usePendingPeerChanges(server).find(({ id }) => id === peer.id)
   const detail = useQuery({
     queryKey: peerQueryKey(server, peer.id),
     queryFn: ({ signal }) => api.peer(server, peer.id, signal),
     enabled: !pending && view !== 'delete',
     refetchInterval: 15_000,
+    staleTime: 0,
   })
   const data = detail.data ?? peer
+  const action = accessAction(data)
+  const canChange = detail.isSuccess && !pending
+  const back = () => setView('details')
+  if (view === 'edit')
+    return (
+      <EditPeerDialog
+        server={server}
+        peer={data}
+        onBack={back}
+        onClose={onClose}
+      />
+    )
+  if (view === 'suspend' || view === 'resume')
+    return (
+      <AccessDialog
+        server={server}
+        peer={data}
+        action={view}
+        enabled={canChange && view === action}
+        onBack={back}
+        onClose={onClose}
+      />
+    )
   if (view === 'delete')
     return (
       <DeletePeerDialog
@@ -143,25 +196,13 @@ export function PeerDetailsDialog(props: PeerDialogProps) {
       wide
     >
       <div className="dialog-body">
-        {detail.isPending && (
-          <div className="loading-inline">
-            <Spinner />
-            Loading current peer details…
-          </div>
-        )}
-        {detail.error && (
-          <>
-            <ErrorNotice message={errorMessage(detail.error)} />
-            <Button
-              variant="outline"
-              onClick={() => {
-                void detail.refetch()
-              }}
-            >
-              <RefreshCw />
-              Retry details
-            </Button>
-          </>
+        <PeerDetailsStatus detail={detail} pending={pending} />
+        {supportsManagement && (
+          <PeerProfile
+            peer={data}
+            loaded={detail.isSuccess}
+            onEdit={() => setView('edit')}
+          />
         )}
         <PeerPskSummary
           peer={data}
@@ -179,24 +220,7 @@ export function PeerDetailsDialog(props: PeerDialogProps) {
         )}
         {supportsStats && <PeerUsage server={server} id={peer.id} />}
         <PeerObservationDetails peer={data} />
-        <dl className="detail-grid peer-metadata">
-          <div>
-            <dt>State</dt>
-            <dd>{data.state}</dd>
-          </div>
-          <div>
-            <dt>Applied in WireGuard</dt>
-            <dd>{data.applied ? 'Yes' : 'No'}</dd>
-          </div>
-          <div>
-            <dt>Peer ID</dt>
-            <dd className="full-key">{data.id}</dd>
-          </div>
-          <div>
-            <dt>Created</dt>
-            <dd>{new Date(data.created_at * 1000).toLocaleString()}</dd>
-          </div>
-        </dl>
+        <PeerStateDetails peer={data} loaded={detail.isSuccess} />
         <div className="field peer-public-key">
           <span>Public key</span>
           <code className="full-key">{data.public_key}</code>
@@ -215,6 +239,14 @@ export function PeerDetailsDialog(props: PeerDialogProps) {
             <Trash2 />
             Delete peer
           </Button>
+          <PeerAccessButton
+            action={supportsManagement ? action : undefined}
+            enabled={canChange}
+            onAction={(next) => {
+              setPskNotice('')
+              setView(next)
+            }}
+          />
           <Button variant="outline" onClick={onClose}>
             Done
           </Button>
@@ -224,6 +256,103 @@ export function PeerDetailsDialog(props: PeerDialogProps) {
   )
 }
 
+function PeerDetailsStatus({
+  detail,
+  pending,
+}: {
+  detail: UseQueryResult<Peer>
+  pending?: PendingPeerChange
+}) {
+  if (detail.isPending)
+    return (
+      <div className="loading-inline">
+        <Spinner />
+        Loading current peer details…
+      </div>
+    )
+  if (detail.isError)
+    return (
+      <>
+        <ErrorNotice message={errorMessage(detail.error)} />
+        <Button
+          variant="outline"
+          onClick={() => {
+            void detail.refetch()
+          }}
+        >
+          <RefreshCw />
+          Retry details
+        </Button>
+      </>
+    )
+  return (
+    <AccessStatus
+      peer={detail.data}
+      pending={pending?.action === 'psk' ? undefined : pending?.action}
+    />
+  )
+}
+
+function PeerAccessButton({
+  action,
+  enabled,
+  onAction,
+}: {
+  action?: AccessAction
+  enabled: boolean
+  onAction: (action: AccessAction) => void
+}) {
+  if (!action) return null
+  const suspend = action === 'suspend'
+  const Icon = suspend ? Pause : Play
+  return (
+    <Button
+      variant="outline"
+      disabled={!enabled}
+      onClick={() => onAction(action)}
+    >
+      <Icon /> {suspend ? 'Suspend peer' : 'Resume peer'}
+    </Button>
+  )
+}
+
+function PeerStateDetails({ peer, loaded }: { peer: Peer; loaded: boolean }) {
+  const status =
+    loaded && accessVerified(peer, 'suspend')
+      ? 'Absent'
+      : loaded && accessVerified(peer, 'resume')
+        ? 'Installed'
+        : 'Unverified'
+  return (
+    <dl className="detail-grid peer-metadata">
+      <div>
+        <dt>State</dt>
+        <dd>{peer.state}</dd>
+      </div>
+      <div>
+        <dt>WireGuard</dt>
+        <dd>{status}</dd>
+      </div>
+      <div>
+        <dt>Peer ID</dt>
+        <dd className="full-key">{peer.id}</dd>
+      </div>
+      <div>
+        <dt>Created</dt>
+        <dd>{new Date(peer.created_at * 1000).toLocaleString()}</dd>
+      </div>
+    </dl>
+  )
+}
+
+function pskStatus(peer: Peer, verified: boolean, pending?: PendingPeerChange) {
+  if (pending?.action === 'psk')
+    return `${pending.enabled ? 'Activation' : 'Removal'} pending`
+  const setting = peer.psk_enabled ? 'Enabled' : 'Disabled'
+  if (peer.state === 'suspended') return `${setting} · saved`
+  return verified ? setting : `${setting} · unverified`
+}
+
 function PeerPskSummary({
   peer,
   pending,
@@ -231,12 +360,12 @@ function PeerPskSummary({
   onManage,
 }: {
   peer: Peer
-  pending?: PendingPsk
+  pending?: PendingPeerChange
   loaded: boolean
   onManage: () => void
 }) {
   if (peer.psk_enabled === undefined) return null
-  const verified = loaded && peer.applied && !pending
+  const verified = loaded && peer.state === 'active' && peer.applied && !pending
   return (
     <div className="psk-summary">
       <div>
@@ -245,9 +374,7 @@ function PeerPskSummary({
         <span
           className={`activity-tag ${peer.psk_enabled && verified ? 'recent' : ''}`}
         >
-          {pending
-            ? `${pending.enabled ? 'Activation' : 'Removal'} pending`
-            : `${peer.psk_enabled ? 'Enabled' : 'Disabled'}${verified ? '' : ' · unverified'}`}
+          {pskStatus(peer, verified, pending)}
         </span>
       </div>
       {peer.state === 'active' && (

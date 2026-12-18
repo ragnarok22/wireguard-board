@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { api, ApiError, errorMessage } from '@/lib/api-client'
+import { accessVerified } from '@/lib/api-protocol'
 import type {
   CreatedPeer,
   Operation,
@@ -14,6 +15,8 @@ import type {
 } from '@/lib/api-types'
 import { configFilename, downloadText } from '@/lib/client-config'
 import { ClientConfiguration } from './client-configuration'
+import { metadataChanges, metadataError } from '../../../shared/peer-fields'
+import { PeerNameField, PeerNotesFields } from './peer-metadata'
 import {
   refreshInventory,
   trackOperation,
@@ -41,11 +44,13 @@ export function CreatePeerDialog({
   server,
   serverPublicKey,
   supportsPsk = true,
+  supportsManagement,
   onClose,
 }: {
   server: ServerConnection
   serverPublicKey?: string
   supportsPsk?: boolean
+  supportsManagement?: boolean
   onClose: () => void
 }) {
   const client = useQueryClient()
@@ -100,6 +105,11 @@ export function CreatePeerDialog({
     const input: PeerInput = key
       ? { key_mode: 'external', public_key: key }
       : { key_mode: 'generated' }
+    if (supportsManagement) {
+      const metadata = metadataChanges(new FormData(event.currentTarget))
+      if (!metadata.success) return setValidation(metadataError)
+      Object.assign(input, metadata.data)
+    }
     if (address.trim()) input.address = address.trim()
     if (supportsPsk && psk !== 'default') input.use_psk = psk === 'enabled'
     const next = { input, requestKey: crypto.randomUUID() }
@@ -118,6 +128,7 @@ export function CreatePeerDialog({
       {!created ? (
         <form className="dialog-body" onSubmit={submit}>
           <fieldset disabled={create.isPending || !!attempt}>
+            {supportsManagement && <PeerNameField />}
             <label className="field">
               Configuration filename
               <input
@@ -141,6 +152,7 @@ export function CreatePeerDialog({
             <details className="advanced">
               <summary>Advanced options</summary>
               <div className="advanced-fields">
+                {supportsManagement && <PeerNotesFields />}
                 <label className="field">
                   <span>
                     Public key <span className="optional">optional</span>
@@ -304,12 +316,17 @@ function CreatedPeerResult({
           </span>
         )}
       </div>
-      {status === 'complete' && created.replayed && !created.peer.applied && (
-        <div className="notice">
-          The original operation completed, but the live WireGuard state is
-          unverified. Check peer details before using this tunnel.
-        </div>
-      )}
+      {status === 'complete' &&
+        created.replayed &&
+        !accessVerified(created.peer, 'resume') && (
+          <div className="notice">
+            The original creation completed.{' '}
+            {created.peer.state === 'active'
+              ? 'The live WireGuard state is unverified.'
+              : `The peer is now ${created.peer.state}.`}{' '}
+            Check peer details before using this tunnel.
+          </div>
+        )}
       {status === 'pending' && (
         <div className="notice" role="status">
           <Spinner />

@@ -1,10 +1,10 @@
 import { Button } from '@/components/ui/button'
 import { ErrorNotice, Spinner } from '@/components/ui/feedback'
 import {
-  type PendingPsk,
+  type PendingPeerChange,
   useOperation,
-  usePendingPsks,
-  usePskProgress,
+  usePendingPeerChanges,
+  usePeerProgress,
   useTrackedOperations,
 } from '@/hooks/use-operations'
 import { errorMessage } from '@/lib/api-client'
@@ -34,7 +34,7 @@ function OperationStatus({
               ? 'Creation was superseded by deletion.'
               : operation.kind === 'delete'
                 ? 'VPN access has been removed.'
-                : 'The peer is ready to use.'}
+                : 'WireGuard verified the original creation.'}
         </div>
         {operation.status === 'pending' && operation.error && (
           <div>Last backend error: {operation.error}</div>
@@ -57,23 +57,32 @@ function OperationStatus({
   )
 }
 
-function PskStatus({
+function PeerChangeStatus({
   server,
   change,
 }: {
   server: ServerConnection
-  change: PendingPsk
+  change: PendingPeerChange
 }) {
-  const query = usePskProgress(server, change)
-  const { address, enabled } = change
+  const query = usePeerProgress(server, change)
+  const label =
+    change.action === 'psk'
+      ? `PSK ${change.enabled ? 'activation' : 'removal'}`
+      : change.action === 'suspend'
+        ? 'Suspension'
+        : 'Resume'
   return (
     <div className="notice" role="status">
       <Spinner />
       <div>
         <strong>
-          PSK {enabled ? 'activation' : 'removal'} pending · {address}
+          {label} pending · {change.address}
         </strong>
-        <div>Waiting for WireGuard to apply the change.</div>
+        <div>
+          {change.action === 'suspend'
+            ? 'Traffic may still pass until WireGuard confirms removal.'
+            : 'Waiting for WireGuard to apply the change.'}
+        </div>
         {query.error && <ErrorNotice message={errorMessage(query.error)} />}
       </div>
       <Button
@@ -89,7 +98,7 @@ function PskStatus({
 
 export function TrackedOperations({ server }: { server: ServerConnection }) {
   const operations = useTrackedOperations(server)
-  const changes = usePendingPsks(server)
+  const changes = usePendingPeerChanges(server)
   return operations.length > 0 || changes.length > 0 ? (
     <section aria-label="Operation progress">
       {operations.map((item) => (
@@ -100,7 +109,7 @@ export function TrackedOperations({ server }: { server: ServerConnection }) {
         />
       ))}
       {changes.map((change) => (
-        <PskStatus key={change.id} server={server} change={change} />
+        <PeerChangeStatus key={change.id} server={server} change={change} />
       ))}
     </section>
   ) : null

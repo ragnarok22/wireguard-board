@@ -22,8 +22,8 @@ the same proxy handler through Vite.
 - **Portable registry:** import or export server metadata without tokens or keys.
   Imported connections start locked and are merged without replacing existing URLs.
 - **Overview:** check readiness, peer counts, VPN endpoint, address pool and capacity.
-- **Peer management:** list, create, inspect and delete VPN clients on the selected
-  server. A peer represents a WireGuard device or client.
+- **Peer management:** create, label, inspect, suspend, resume and delete VPN
+  clients on the selected server. A peer represents a WireGuard device or client.
 - **Preshared keys (PSKs):** use the node default or choose a setting for a new
   peer. Prepare, activate, discard or disable a PSK on an existing active peer.
 - **Client configurations:** download a ready-to-import `.conf` file when creating
@@ -37,8 +37,8 @@ the same proxy handler through Vite.
 - **Refresh:** automatic polling every 15 seconds in the active view, plus manual
   refresh. Polling pauses when the browser tab is in the background.
 - **Sessions:** lock a connection to discard its token and cached data.
-- **Search:** filter peers by IP address, UUID, public key, endpoint, activity or
-  lifecycle state (`pending`, `active`, `deleting`).
+- **Search:** search peer details locally or filter on the server by name,
+  external ID, IPv4 address, lifecycle state and PSK setting.
 
 Adding a server to the dashboard connects an existing `wireguard-api` instance.
 Server deployment and network configuration are managed in the backend project.
@@ -88,9 +88,12 @@ loopback URL is not reachable through the public-destination proxy.
 | `GET`    | `/v1/server`                          | Server identity, endpoint, pool and address reservations.          |
 | `GET`    | `/v1/stats`                           | VPN-wide counts, handshakes, traffic rates and pending operations. |
 | `GET`    | `/v1/system`                          | Current-cgroup CPU/memory, data filesystem and runtime details.    |
-| `GET`    | `/v1/peers?limit=100&after=<UUID>`    | Load all pages of desired peers and their observations.            |
+| `GET`    | `/v1/peers?limit=100&after=<UUID>`    | Load all matching pages with the same filters and observations.    |
 | `POST`   | `/v1/peers`                           | Create a generated-key or external-key client.                     |
 | `GET`    | `/v1/peers/{peer_id}`                 | Inspect a UUID peer, its lifecycle and applied state.              |
+| `PATCH`  | `/v1/peers/{peer_id}`                 | Edit the name, description or external ID.                         |
+| `POST`   | `/v1/peers/{peer_id}/suspend`         | Block access while retaining the address and profile.              |
+| `POST`   | `/v1/peers/{peer_id}/resume`          | Restore access with the same profile.                              |
 | `GET`    | `/v1/peers/{peer_id}/stats`           | Read persistent usage and activity for the selected peer.          |
 | `GET`    | `/v1/peers/{peer_id}/config-template` | Retrieve a template with placeholders for client secrets.          |
 | `POST`   | `/v1/peers/{peer_id}/psk/prepare`     | Prepare a one-time PSK profile without changing the tunnel.        |
@@ -148,6 +151,37 @@ Replace these placeholders locally before import. The API cannot recover either 
 - Existing peers offer **View config template**, **Copy template** and **Download
   template .conf**. When supplying your own public key, configure the private key
   on the device using this template.
+
+### Peer metadata, filters and access
+
+On v0.11.1 and later, **Add peer** accepts an optional peer name. The configuration
+filename is independent. Under **Advanced options**, you can also set an external
+ID and description. Names and external IDs allow 128 characters each, descriptions
+1,024. The API trims surrounding whitespace. External IDs are case-sensitive and
+unique per node, including suspended peers. Keep secrets out of these fields.
+
+Use **Peer details → Edit peer** to change metadata without interrupting access.
+Only changed fields are sent. Emptying a field clears it; for example,
+`{"name":"Office laptop","description":null}` keeps the existing external ID.
+
+**Filters** combines a case-insensitive name substring with an exact external ID,
+IPv4 address and PSK setting. Choose a state in the activity menu to include it
+in the request. The API applies these filters before pagination. The search box
+then searches the matching peers locally by metadata, IP, UUID, key or endpoint.
+Recent, idle and unavailable activity filters also run locally.
+
+Use **Suspend peer** to temporarily block VPN access. Keep a separate management
+connection open. The server retains the UUID, profile, PSK, address and usage
+totals. **Resume peer** restores access with that same profile. Neither action
+returns credentials. When the server responds with `202`, the board checks the
+peer at the `Retry-After` interval while the server remains selected, even after
+the dialog closes.
+
+**Traffic may still pass during suspension.** Wait for `suspended`, `applied: true`
+and an absent key. A suspended key still on the interface triggers a warning.
+After resuming, wait for `active` and `applied: true`. The intermediate states
+are `suspending` and `resuming`. PSK changes require an active peer. Deleting a
+peer permanently revokes access and releases its reservations once verified.
 
 ### Preshared keys
 
@@ -210,6 +244,8 @@ remain usable. The connection test does not require these collectors to be healt
 - **VPN telemetry** uses the backend's aggregates rather than summing the displayed
   peer list: registered/state/applied/observed/unmanaged counts, recent and never
   handshakes, latest handshake, address reservations, and pending operations.
+  Applied peers include verified suspensions. **VPN details** shows suspension
+  and resume counts, including suspended keys unexpectedly present in WireGuard.
 - RX is client upload received by the server; TX is client download sent by the server.
   Cards show measured bytes/second and accumulated bytes for the current interface,
   including unmanaged peers. Counters can reset and are not persisted historical totals.
@@ -265,6 +301,12 @@ accept no body; PSK activation accepts a JSON object containing only a
 `preparation_id` UUID. Tokens are never placed in URLs. The proxy preserves response status codes,
 JSON/text bodies and `Retry-After`/`Location`; it does not retry mutations.
 
+Metadata edits accept a nonempty JSON object containing only `name`, `description`
+or `external_id`. Suspend and resume accept no body. The board sends name and
+external ID filters in `X-WireGuard-Peer-Filters` to keep them out of board URLs.
+The proxy validates them and builds the upstream query string. Exclude query
+strings and sensitive request headers from reverse proxy logs.
+
 No API CORS configuration is required for this flow. A board hosted over HTTPS
 can reach a public HTTP API through the server-to-server proxy without browser
 mixed-content blocking. HTTP on the proxy-to-API connection is still unencrypted;
@@ -296,11 +338,11 @@ the board's existing idempotency and operation tracking handle that case.
 
 ### Backend compatibility
 
-The board targets [wireguard-api v0.11.0](https://github.com/ragnarok22/wireguard-api/releases/tag/v0.11.0).
+The board targets [wireguard-api v0.11.1](https://github.com/ragnarok22/wireguard-api/releases/tag/v0.11.1).
 PSK management is available from `0.10.0`, and persistent peer statistics from
-`0.11.0`. Older nodes can omit `psk_enabled`; the board hides unsupported controls
-and skips per-peer statistics on older versions. Encrypted backup, restore and
-`doctor` remain local CLI operations on the node.
+`0.11.0`. Metadata, suspension and server-side filters require `0.11.1`.
+The board hides unsupported controls and skips unsupported requests on older
+nodes. Encrypted backup, restore and `doctor` remain local CLI operations on the node.
 
 Upgrade the backend and board
 together: the old `/health`, unversioned `/peers`, public-key URLs and partial-config
@@ -395,7 +437,7 @@ public/            # Static assets
 api/
   wireguard.ts     # Vercel Web handler
   releases.ts      # Cached stable GitHub release checks
-shared/            # Release validation and semantic version comparison
+shared/            # Peer field validation, releases and semantic version comparison
 server/            # Public destination validation, bounded transport and Vite adapter
 scripts/           # Firewall setup and deployed smoke-test runner
 ```
@@ -549,7 +591,9 @@ peer, validates its returned client configuration, replays exactly the same
 idempotency key/body, follows pending application and checks the peer is applied.
 On supported nodes it creates the peer with PSK disabled, prepares and activates a
 PSK, checks both template placeholders, removes the PSK and verifies persistent
-statistics after sampling. It then revokes that exact UUID and verifies removal. Cleanup
+statistics after sampling. On v0.11.1 and later, it also edits metadata, checks
+filtered results during suspension and resumes the same peer. It then revokes
+that exact UUID and verifies removal. Cleanup
 runs even when later assertions fail. An identity that existed in the initial
 inventory is never deleted. Polling honors `Retry-After`, with bounded deadlines;
 the test server must have at most 2,000 peers.

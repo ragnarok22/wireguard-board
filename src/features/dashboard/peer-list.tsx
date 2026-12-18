@@ -8,10 +8,14 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/feedback'
 import type { Peer } from '@/lib/api-types'
+import { accessVerified } from '@/lib/api-protocol'
+import { peerStateSchema, type PeerFilters } from '../../../shared/peer-fields'
+import { PeerFiltersForm } from './peer-filters'
 import {
   formatBytes,
   handshakeLabel,
@@ -19,12 +23,59 @@ import {
   shortKey,
 } from '@/lib/formatters'
 
-function peerActivity(peer: Peer, recent: boolean) {
+function peerActivity(peer: Peer) {
   if (peer.state !== 'active') return peer.state
   if (!peer.applied) return 'Not applied'
   if (!peer.observation) return 'Unavailable'
-  if (recent) return 'Recent'
+  if (isRecentlyActive(peer.observation.latest_handshake)) return 'Recent'
   return peer.observation.latest_handshake ? 'Idle' : 'Never seen'
+}
+
+function matchesFilter(peer: Peer, filter: string) {
+  switch (filter) {
+    case 'all':
+      return true
+    case 'recent':
+      return peerActivity(peer) === 'Recent'
+    case 'idle':
+      return ['Idle', 'Never seen'].includes(peerActivity(peer))
+    case 'unavailable':
+      return (
+        !accessVerified(peer, 'suspend') && (!peer.observation || !peer.applied)
+      )
+    default:
+      return peer.state === filter
+  }
+}
+
+function PeerActivityTag({ peer }: { peer: Peer }) {
+  const warning = peer.state === 'suspended' && !accessVerified(peer, 'suspend')
+  const label = warning
+    ? peer.observation
+      ? 'Key still present'
+      : 'Suspension unverified'
+    : peerActivity(peer)
+  return (
+    <span
+      className={`activity-tag ${warning ? 'warning' : label === 'Recent' ? 'recent' : ''}`}
+    >
+      <span className="status-dot" />
+      {label}
+    </span>
+  )
+}
+
+function PeerPskLabel({ peer }: { peer: Peer }) {
+  if (peer.psk_enabled === undefined) return null
+  const enabled = peer.psk_enabled && peer.state === 'active' && peer.applied
+  return (
+    <span className={`psk-label ${enabled ? 'enabled' : ''}`}>
+      PSK {peer.psk_enabled ? 'on' : 'off'}
+      {peer.state === 'suspended'
+        ? ' · saved'
+        : !peer.applied && ' · unverified'}
+    </span>
+  )
 }
 
 function PeerRow({
@@ -35,31 +86,20 @@ function PeerRow({
   onSelect: (peer: Peer) => void
 }) {
   const observation = peer.observation
-  const recent =
-    peer.applied && isRecentlyActive(observation?.latest_handshake ?? null)
   return (
     <tr>
       <td>
         <div className="peer-identity">
           <button className="peer-link" onClick={() => onSelect(peer)}>
-            {peer.address}
+            {peer.name ?? peer.address}
           </button>
+          {peer.name && <span className="mono">{peer.address}</span>}
           <span className="mono">{shortKey(peer.public_key)}</span>
-          {peer.psk_enabled !== undefined && (
-            <span
-              className={`psk-label ${peer.psk_enabled && peer.applied ? 'enabled' : ''}`}
-            >
-              PSK {peer.psk_enabled ? 'on' : 'off'}
-              {!peer.applied && ' · unverified'}
-            </span>
-          )}
+          <PeerPskLabel peer={peer} />
         </div>
       </td>
       <td>
-        <span className={`activity-tag ${recent ? 'recent' : ''}`}>
-          <span className="status-dot" />
-          {peerActivity(peer, recent)}
-        </span>
+        <PeerActivityTag peer={peer} />
       </td>
       <td className="muted-cell">
         {observation ? handshakeLabel(observation.latest_handshake) : '—'}
@@ -138,7 +178,7 @@ function PeerEmptyState({
     <div className="panel-empty">
       <Search size={28} />
       <h3>No matching peers</h3>
-      <p>Try a different search or activity filter.</p>
+      <p>Try a different search or clear the filters.</p>
       <Button variant="outline" onClick={onClear}>
         Clear filters
       </Button>
@@ -146,7 +186,46 @@ function PeerEmptyState({
   )
 }
 
+function getPeerResults(
+  peers: Peer[] | undefined,
+  filters: PeerFilters | undefined,
+  search: string,
+  activity: string,
+) {
+  const filterCount = filters
+    ? Object.entries(filters).filter(
+        ([key, value]) => key !== 'state' && value !== undefined,
+      ).length
+    : 0
+  const allPeers = peers ?? []
+  const normalizedSearch = search.toLowerCase().trim()
+  const visiblePeers = allPeers.filter((peer) => {
+    if (!matchesFilter(peer, activity)) return false
+    if (!normalizedSearch) return true
+    return [
+      peer.name,
+      peer.external_id,
+      peer.description,
+      peer.public_key,
+      peer.id,
+      peer.address,
+      peer.observation?.endpoint,
+    ].some((value) => value?.toLowerCase().includes(normalizedSearch))
+  })
+  const empty =
+    allPeers.length === 0 &&
+    !filterCount &&
+    activity === 'all' &&
+    !normalizedSearch
+  const summary = peers
+    ? `Showing ${visiblePeers.length} of ${peers.length} ${filters?.state || filterCount ? 'matching ' : ''}peers`
+    : 'Waiting for server data'
+  return { filterCount, visiblePeers, empty, summary }
+}
+
 export function PeerList({
+  filters,
+  onFilters,
   peers,
   loading,
   refreshing,
@@ -156,6 +235,8 @@ export function PeerList({
   onCreate,
   onSelect,
 }: {
+  filters?: PeerFilters
+  onFilters: (filters: PeerFilters) => void
   peers?: Peer[]
   loading: boolean
   refreshing: boolean
@@ -167,30 +248,19 @@ export function PeerList({
 }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
-  const allPeers = peers ?? []
-  const normalizedSearch = search.toLowerCase().trim()
-  const visiblePeers = allPeers.filter((peer) => {
-    const matchesSearch = [
-      peer.public_key,
-      peer.id,
-      peer.address,
-      peer.observation?.endpoint ?? '',
-    ].some((value) => value.toLowerCase().includes(normalizedSearch))
-    return (
-      matchesSearch &&
-      (filter === 'all' ||
-        (filter === 'recent'
-          ? peer.applied &&
-            isRecentlyActive(peer.observation?.latest_handshake ?? null)
-          : filter === 'idle'
-            ? peer.applied &&
-              !!peer.observation &&
-              !isRecentlyActive(peer.observation.latest_handshake)
-            : filter === 'unavailable'
-              ? !peer.observation || !peer.applied
-              : peer.state === filter))
-    )
-  })
+  const [showFilters, setShowFilters] = useState(false)
+  const { filterCount, visiblePeers, empty, summary } = getPeerResults(
+    peers,
+    filters,
+    search,
+    filter,
+  )
+  function clearFilters() {
+    setSearch('')
+    setFilter('all')
+    setShowFilters(false)
+    onFilters({})
+  }
   return (
     <section className="panel peer-panel" aria-labelledby="peers-heading">
       <div className="panel-heading">
@@ -203,7 +273,11 @@ export function PeerList({
             <input
               type="search"
               aria-label="Search peers"
-              placeholder="Search IP, ID, key or endpoint"
+              placeholder={
+                filters
+                  ? 'Search name, IP, ID or key'
+                  : 'Search IP, ID, key or endpoint'
+              }
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -212,17 +286,44 @@ export function PeerList({
             <span className="sr-only">Filter peers by activity</span>
             <select
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value
+                setFilter(value)
+                if (filters)
+                  onFilters({
+                    ...filters,
+                    state: peerStateSchema.safeParse(value).data,
+                  })
+              }}
             >
               <option value="all">All activity</option>
               <option value="recent">Recently active</option>
               <option value="idle">Idle / never seen</option>
               <option value="active">Active peers</option>
               <option value="pending">Pending application</option>
+              {filters && (
+                <>
+                  <option value="suspending">Suspending</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="resuming">Resuming</option>
+                </>
+              )}
               <option value="deleting">Deleting</option>
               <option value="unavailable">Unavailable / not applied</option>
             </select>
           </label>
+          {filters && (
+            <Button
+              className="peer-filter-toggle"
+              variant="outline"
+              aria-label="Filter peers"
+              aria-expanded={showFilters}
+              onClick={() => setShowFilters(!showFilters)}
+            >
+              <SlidersHorizontal /> Filters
+              {filterCount > 0 && ` (${filterCount})`}
+            </Button>
+          )}
           <button
             className="icon-button bordered field-height"
             aria-label="Refresh"
@@ -234,6 +335,16 @@ export function PeerList({
           </button>
         </div>
       </div>
+      {filters && showFilters && (
+        <PeerFiltersForm
+          filters={filters}
+          onClear={clearFilters}
+          onApply={(values) => {
+            onFilters(values)
+            setShowFilters(false)
+          }}
+        />
+      )}
       {!loading && peers && visiblePeers.length > 0 ? (
         <div className="table-scroll">
           <table className="peer-table">
@@ -259,21 +370,14 @@ export function PeerList({
         <PeerEmptyState
           loading={loading}
           unavailable={!peers}
-          empty={allPeers.length === 0}
+          empty={empty}
           canCreate={canCreate}
           onCreate={onCreate}
-          onClear={() => {
-            setSearch('')
-            setFilter('all')
-          }}
+          onClear={clearFilters}
         />
       )}
       <div className="table-footer">
-        <span>
-          {peers
-            ? `Showing ${visiblePeers.length} of ${peers.length} peers`
-            : 'Waiting for server data'}
-        </span>
+        <span>{summary}</span>
         <span>
           <span className="status-dot tone-ok" />
           Live · every 15s

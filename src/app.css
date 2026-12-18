@@ -798,6 +798,20 @@ section[aria-label='Operation progress'] {
   flex-wrap: wrap;
   gap: 8px;
 }
+.peer-filter-toggle {
+  height: 40px;
+  padding-inline: 12px;
+}
+.peer-filters {
+  display: grid;
+  gap: 14px;
+  padding: 0 20px 18px;
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+}
 .search-field {
   display: flex;
   align-items: center;
@@ -879,6 +893,9 @@ section[aria-label='Operation progress'] {
   color: var(--text-muted);
 }
 .peer-link {
+  max-width: min(28ch, 100%);
+  text-align: left;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: none;
@@ -917,6 +934,11 @@ section[aria-label='Operation progress'] {
   background: var(--soft);
   border-color: transparent;
   color: var(--soft-text);
+}
+.activity-tag.warning {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
 }
 .muted-cell {
   color: var(--text-muted);
@@ -1058,6 +1080,7 @@ fieldset {
   font-weight: 500;
 }
 .field input,
+.field textarea,
 .field select {
   width: 100%;
   height: 44px;
@@ -1067,6 +1090,11 @@ fieldset {
   background: var(--sunken);
   font-size: 14px;
   font-weight: 400;
+}
+.field textarea {
+  height: auto;
+  resize: vertical;
+  padding-block: 10px;
 }
 .field input[type='file'] {
   height: auto;
@@ -1194,6 +1222,19 @@ pre {
   margin: 0;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.peer-profile {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.peer-profile dl {
+  min-width: 0;
+  flex: 1;
+}
+.peer-description {
+  grid-column: 1 / -1;
+  white-space: pre-wrap;
 }
 .config-template,
 .transfer-section {
@@ -1422,10 +1463,15 @@ pre {
     flex: 1 1 100%;
   }
   .filter-field {
+    min-width: 0;
     flex: 1;
   }
   .filter-field select {
     width: 100%;
+  }
+  .peer-filter-toggle {
+    padding-inline: 10px;
+    font-size: 13px;
   }
   .peer-table {
     min-width: 0;

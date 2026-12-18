@@ -15,6 +15,7 @@ import { TrackedOperations } from '@/features/peers/operation-status'
 import { MetricsDialog } from './metrics-dialog'
 import { VersionIndicator } from '@/components/version-indicator'
 import { apiCapabilities } from '@/lib/api-protocol'
+import type { PeerFilters } from '../../../shared/peer-fields'
 
 type ReadinessQuery = UseQueryResult<Awaited<ReturnType<typeof api.ready>>>
 type LivenessQuery = UseQueryResult<Awaited<ReturnType<typeof api.live>>>
@@ -32,13 +33,22 @@ function useServerQuery<T>(
   })
 }
 
-function useDashboardQueries(server: ServerConnection) {
+function useDashboardQueries(server: ServerConnection, filters: PeerFilters) {
   const health = useServerQuery(server, 'readiness', api.ready)
-  const peers = useServerQuery(server, 'peers', api.peers)
   const live = useServerQuery(server, 'liveness', api.live)
   const info = useServerQuery(server, 'server-info', api.server)
   const stats = useServerQuery(server, 'vpn-stats', api.stats)
   const system = useServerQuery(server, 'system', api.system)
+  const capabilities = apiCapabilities(
+    live.data?.version ?? health.data?.version ?? stats.data?.version,
+  )
+  const peerFilters = capabilities.peerManagement ? filters : {}
+  const peers = useQuery({
+    queryKey: [...serverQueryKey(server), 'peers', peerFilters],
+    queryFn: ({ signal }) => api.peers(server, signal, peerFilters),
+    refetchInterval: 15_000,
+    retry: false,
+  })
   const queries = [health, peers, info, live, stats, system]
   return {
     health,
@@ -49,9 +59,7 @@ function useDashboardQueries(server: ServerConnection) {
     system,
     refreshing: queries.some((query) => query.isFetching),
     refresh: () => queries.forEach((query) => void query.refetch()),
-    capabilities: apiCapabilities(
-      live.data?.version ?? health.data?.version ?? stats.data?.version,
-    ),
+    capabilities,
   }
 }
 
@@ -67,6 +75,7 @@ export function ServerDashboard({
   onNotice: (message: string) => void
 }) {
   const [dialog, setDialog] = useState<'create' | 'metrics' | Peer | null>(null)
+  const [filters, setFilters] = useState<PeerFilters>({})
   const {
     health,
     peers,
@@ -77,7 +86,7 @@ export function ServerDashboard({
     refreshing,
     refresh,
     capabilities,
-  } = useDashboardQueries(server)
+  } = useDashboardQueries(server, filters)
   const canCreate = peers.isSuccess
 
   return (
@@ -142,6 +151,8 @@ export function ServerDashboard({
         <SystemTelemetry query={system} />
       </div>
       <PeerList
+        filters={capabilities.peerManagement ? filters : undefined}
+        onFilters={setFilters}
         peers={peers.data}
         loading={peers.isPending}
         refreshing={refreshing}
@@ -155,6 +166,7 @@ export function ServerDashboard({
         <CreatePeerDialog
           server={server}
           serverPublicKey={info.data?.public_key}
+          supportsManagement={capabilities.peerManagement}
           supportsPsk={
             capabilities.psk || peers.data?.[0]?.psk_enabled !== undefined
           }
@@ -166,6 +178,7 @@ export function ServerDashboard({
           server={server}
           peer={dialog}
           supportsStats={capabilities.peerStats}
+          supportsManagement={capabilities.peerManagement}
           onClose={() => setDialog(null)}
           onDeleted={onNotice}
         />

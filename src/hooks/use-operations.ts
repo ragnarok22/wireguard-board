@@ -4,27 +4,28 @@ import {
   type QueryClient,
 } from '@tanstack/react-query'
 import { api, ApiError, serverQueryKey } from '@/lib/api-client'
-import { matchesPskChange } from '@/lib/api-protocol'
+import { accessVerified, matchesPskChange } from '@/lib/api-protocol'
 import type {
+  AccessAction,
   OperationResponse,
-  PskChange,
+  Peer,
+  PeerChange,
   ServerConnection,
 } from '@/lib/api-types'
 
 export const peerQueryKey = (server: ServerConnection, id: string) =>
   [...serverQueryKey(server), 'peer', id] as const
 
-// PSK changes return a peer, not an operation ID. Only keep the desired
-// state and polling interval in the session, never the preparation.
-export type PendingPsk = {
+// PSK and access changes are verified by reading the peer. Keep only the
+// intended change in the session, never the PSK preparation.
+export type PendingPeerChange = {
   id: string
   address: string
-  enabled: boolean
   retryAfterMs: number
-}
+} & ({ action: 'psk'; enabled: boolean } | { action: AccessAction })
 
-const pskChangesKey = (server: ServerConnection) =>
-  [...serverQueryKey(server), 'pending-psks'] as const
+const changesKey = (server: ServerConnection) =>
+  [...serverQueryKey(server), 'pending-peer-changes'] as const
 
 function useSessionList<T>(queryKey: readonly string[]) {
   return useQuery({
@@ -36,50 +37,69 @@ function useSessionList<T>(queryKey: readonly string[]) {
   }).data
 }
 
-export function usePendingPsks(server: ServerConnection) {
-  return useSessionList<PendingPsk>(pskChangesKey(server))
+export function usePendingPeerChanges(server: ServerConnection) {
+  return useSessionList<PendingPeerChange>(changesKey(server))
 }
 
-export function clearPendingPsk(
+export function clearPendingPeerChange(
   client: QueryClient,
   server: ServerConnection,
   id: string,
 ) {
-  client.setQueryData<PendingPsk[]>(pskChangesKey(server), (current) =>
+  client.setQueryData<PendingPeerChange[]>(changesKey(server), (current) =>
     current?.filter((item) => item.id !== id),
   )
 }
 
-export async function recordPskChange(
+export async function updateCachedPeer(
   client: QueryClient,
   server: ServerConnection,
-  { peer, retryAfterMs }: PskChange,
+  peer: Peer,
 ) {
   const queryKey = peerQueryKey(server, peer.id)
   await client.cancelQueries({ queryKey, exact: true })
   client.setQueryData(queryKey, peer)
-  client.removeQueries({
-    queryKey: [...serverQueryKey(server), 'config-template', peer.id],
-  })
-  if (!peer.applied) {
-    client.setQueryData<PendingPsk[]>(pskChangesKey(server), (current = []) => [
-      ...current.filter(({ id }) => id !== peer.id),
-      {
-        id: peer.id,
-        address: peer.address,
-        enabled: peer.psk_enabled,
-        retryAfterMs,
-      },
-    ])
-  } else clearPendingPsk(client, server, peer.id)
   refreshInventory(client, server)
 }
 
-export function usePskProgress(server: ServerConnection, change: PendingPsk) {
+export async function recordPeerChange(
+  client: QueryClient,
+  server: ServerConnection,
+  { action, peer, retryAfterMs }: PeerChange,
+) {
+  await updateCachedPeer(client, server, peer)
+  if (action === 'psk')
+    client.removeQueries({
+      queryKey: [...serverQueryKey(server), 'config-template', peer.id],
+    })
+  if (!peer.applied) {
+    const target =
+      action === 'psk'
+        ? ({ action, enabled: peer.psk_enabled } as const)
+        : { action }
+    client.setQueryData<PendingPeerChange[]>(
+      changesKey(server),
+      (current = []) => [
+        ...current.filter(({ id }) => id !== peer.id),
+        {
+          id: peer.id,
+          address: peer.address,
+          ...target,
+          retryAfterMs,
+        },
+      ],
+    )
+  } else clearPendingPeerChange(client, server, peer.id)
+}
+
+export function usePeerProgress(
+  server: ServerConnection,
+  change: PendingPeerChange,
+) {
   const client = useQueryClient()
-  const { id, enabled, retryAfterMs } = change
+  const { id, retryAfterMs } = change
   function finish() {
-    clearPendingPsk(client, server, id)
+    clearPendingPeerChange(client, server, id)
     refreshInventory(client, server)
   }
   return useQuery({
@@ -87,11 +107,11 @@ export function usePskProgress(server: ServerConnection, change: PendingPsk) {
     queryFn: async ({ signal }) => {
       try {
         const peer = await api.peer(server, id, signal)
-        if (
-          peer.state === 'deleting' ||
-          (peer.applied && matchesPskChange(peer, id, enabled))
-        )
-          finish()
+        const verified =
+          change.action === 'psk'
+            ? peer.applied && matchesPskChange(peer, id, change.enabled)
+            : accessVerified(peer, change.action)
+        if (peer.state === 'deleting' || verified) finish()
         return peer
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) finish()

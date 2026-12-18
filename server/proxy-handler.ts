@@ -1,3 +1,4 @@
+import { peerPatchSchema } from '../shared/peer-fields.ts'
 import { ProxyError, proxyErrorResponse } from './proxy-error.ts'
 import {
   parseTarget,
@@ -74,6 +75,8 @@ async function readBody(
     const value: unknown = JSON.parse(body.toString('utf8'))
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('Invalid object')
+    if (kind === 'metadata')
+      return Buffer.from(JSON.stringify(peerPatchSchema.parse(value)))
     if (kind === 'activate') {
       if (
         Object.keys(value).length !== 1 ||
@@ -92,7 +95,9 @@ async function readBody(
       'proxy_invalid_body',
       kind === 'activate'
         ? 'PSK activation requires only a preparation_id UUID.'
-        : 'Peer creation requires a valid JSON object.',
+        : kind === 'metadata'
+          ? 'Provide a valid peer name, description or external ID.'
+          : 'Peer creation requires a valid JSON object.',
     )
   }
   return body
@@ -138,7 +143,11 @@ export async function handleProxy(
         'proxy_invalid_route',
         'Provide one supported API path.',
       )
-    const route = validateRoute(parameters.get('path'), request.method)
+    const route = validateRoute(
+      parameters.get('path'),
+      request.method,
+      request.headers.get('X-WireGuard-Peer-Filters'),
+    )
     const target = parseTarget(request.headers.get('X-WireGuard-Server'))
     const headers: Record<string, string> = {
       Accept: route.metrics ? 'text/plain' : 'application/json',

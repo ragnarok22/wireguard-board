@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CopyButton, ErrorNotice, Spinner } from '@/components/ui/feedback'
-import { peerQueryKey, recordPskChange } from '@/hooks/use-operations'
+import { peerQueryKey, recordPeerChange } from '@/hooks/use-operations'
 import { api, errorMessage } from '@/lib/api-client'
 import {
   pskPreparationSchema,
@@ -47,7 +47,7 @@ function usePskActions({ server, peer, onChanged }: PskDialogProps) {
     gcTime: 0,
     onError: refresh,
     onSuccess: async (result) => {
-      await recordPskChange(client, server, result)
+      await recordPeerChange(client, server, result)
       onChanged(
         !result.peer.applied
           ? ''

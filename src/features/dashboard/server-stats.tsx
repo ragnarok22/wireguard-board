@@ -10,7 +10,7 @@ export function ServerStats({ stats }: { stats?: VpnStats }) {
       label: 'Peers',
       value: stats?.peers.registered ?? '—',
       description: stats
-        ? `${stats.peers.active} active · ${stats.peers.pending} pending`
+        ? `${stats.peers.active} active · ${stats.peers.pending} pending${stats.peers.suspended ? ` · ${stats.peers.suspended} suspended` : ''}`
         : waiting,
       icon: Users,
     },

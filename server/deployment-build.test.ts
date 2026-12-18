@@ -45,6 +45,7 @@ it('runs the independently emitted Vercel function using root compiler settings'
   const files = [
     'api/wireguard.ts',
     'api/releases.ts',
+    'shared/peer-fields.ts',
     'shared/releases.ts',
     ...(await readdir(resolve(root, 'server')))
       .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))

@@ -15,9 +15,12 @@ import {
   pskPreparationSchema,
   readinessSchema,
   serverInfoSchema,
+  type Peer,
 } from '../src/lib/api-types.ts'
 import {
+  accessVerified,
   apiCapabilities,
+  matchesAccessResponse,
   matchesPskChange,
   pskChangeRequest,
   retryDelay,
@@ -214,6 +217,84 @@ export async function runDeploymentSmoke(
     )
   }
 
+  async function pollPeerChange(
+    path: string,
+    label: string,
+    initial: Peer,
+    response: Response,
+  ) {
+    let peer = initial
+    const interval = retryDelay(response)
+    for (let attempt = 0; !peer.applied && attempt < 120; attempt++) {
+      await wait(Math.min(interval, Math.max(0, deadline - Date.now())))
+      peer = parse(pskPeerSchema, (await json(path, label)).body, label)
+      if (peer.id !== initial.id)
+        throw new Error(`${label} returned a different peer.`)
+    }
+    return peer
+  }
+
+  async function verifyManagement(original: Peer) {
+    const path = `/v1/peers/${original.id}`
+    const external_id = `smoke-${original.id}`
+    const edited = await json(path, 'Metadata edit', {
+      method: 'PATCH',
+      body: JSON.stringify({ external_id }),
+    })
+    const updated = parse(peerSchema, edited.body, 'Metadata edit')
+    if (updated.id !== original.id || updated.external_id !== external_id)
+      throw new Error('The metadata edit did not update the disposable peer.')
+
+    for (const action of ['suspend', 'resume'] as const) {
+      const label = `Peer ${action}`
+      const result = await json(`${path}/${action}`, label, { method: 'POST' })
+      const initial = parse(pskPeerSchema, result.body, label)
+      if (
+        !matchesAccessResponse(
+          initial,
+          original.id,
+          action,
+          result.response.status,
+        )
+      )
+        throw new Error(`${label} returned an unexpected peer or status.`)
+      const peer = await pollPeerChange(path, label, initial, result.response)
+      if (
+        !accessVerified(peer, action) ||
+        peer.address !== original.address ||
+        peer.public_key !== original.public_key ||
+        peer.external_id !== external_id
+      )
+        throw new Error(
+          `${label} failed to preserve the peer or verify access.`,
+        )
+      if (action === 'suspend') {
+        const listing = await json(
+          '/v1/peers?state=suspended&psk_enabled=false',
+          'Peer filters',
+          {
+            headers: {
+              'X-WireGuard-Peer-Filters': new URLSearchParams({
+                external_id,
+              }).toString(),
+            },
+          },
+        )
+        const page = parse(peersSchema, listing.body, 'Peer filters')
+        if (
+          page.items.length !== 1 ||
+          page.next_cursor ||
+          page.items[0].id !== original.id ||
+          !accessVerified(page.items[0], action)
+        )
+          throw new Error(
+            'The filtered inventory did not isolate the suspended peer.',
+          )
+      }
+    }
+    progress('Peer metadata, filters, suspension and resume verified.')
+  }
+
   async function verifyPsk(peerId: string) {
     const path = `/v1/peers/${peerId}`
     const { preparation_id } = parse(
@@ -224,27 +305,18 @@ export async function runDeploymentSmoke(
     )
     for (const enabled of [true, false]) {
       const label = enabled ? 'PSK activation' : 'PSK removal'
-      let result = await json(
+      const result = await json(
         `${path}/psk`,
         label,
         pskChangeRequest(enabled ? preparation_id : null),
       )
-      let peer = parse(pskPeerSchema, result.body, label)
+      const initial = parse(pskPeerSchema, result.body, label)
       if (
-        result.response.status !== (peer.applied ? 200 : 202) ||
-        !matchesPskChange(peer, peerId, enabled)
+        result.response.status !== (initial.applied ? 200 : 202) ||
+        !matchesPskChange(initial, peerId, enabled)
       )
         throw new Error(`${label} returned an unexpected peer or status.`)
-      for (let attempt = 0; !peer.applied && attempt < 120; attempt++) {
-        await wait(
-          Math.min(
-            retryDelay(result.response),
-            Math.max(0, deadline - Date.now()),
-          ),
-        )
-        result = await json(path, label)
-        peer = parse(pskPeerSchema, result.body, label)
-      }
+      const peer = await pollPeerChange(path, label, initial, result.response)
       if (!peer.applied || !matchesPskChange(peer, peerId, enabled))
         throw new Error(`${label} could not be verified in WireGuard.`)
       if (enabled) {
@@ -514,6 +586,7 @@ export async function runDeploymentSmoke(
         throw new Error('The disposable peer did not honor use_psk: false.')
       await verifyPsk(cleanupId)
     }
+    if (capabilities.peerManagement) await verifyManagement(applied)
     if (capabilities.peerStats) await verifyUsage(cleanupId)
   } catch (error) {
     failure = error

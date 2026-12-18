@@ -1,6 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/feedback'
+import { ErrorNotice, Spinner } from '@/components/ui/feedback'
 import { errorMessage } from '@/lib/api-client'
 import type { SystemInfo, VpnStats } from '@/lib/api-types'
 import { formatBytes, handshakeLabel, uptimeLabel } from '@/lib/formatters'
@@ -72,6 +72,11 @@ export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
         }}
       />
       <ServerStats stats={stats} />
+      {!!stats?.peers.suspended_present && (
+        <ErrorNotice
+          message={`Suspended keys still present in WireGuard: ${stats.peers.suspended_present}. Traffic may still pass.`}
+        />
+      )}
       {stats && (
         <details className="more-details">
           <summary>VPN details</summary>
@@ -90,6 +95,21 @@ export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
                 {stats.peers.unmanaged}
               </dd>
             </div>
+            {stats.peers.suspended !== undefined && (
+              <>
+                <div>
+                  <dt>Suspending / suspended / resuming</dt>
+                  <dd>
+                    {stats.peers.suspending ?? '—'} / {stats.peers.suspended} /{' '}
+                    {stats.peers.resuming ?? '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Suspended keys on interface</dt>
+                  <dd>{stats.peers.suspended_present ?? '—'}</dd>
+                </div>
+              </>
+            )}
             <div>
               <dt>Never handshaken</dt>
               <dd>{stats.handshakes.never}</dd>
@@ -111,6 +131,8 @@ export function VpnTelemetry({ query }: { query: UseQueryResult<VpnStats> }) {
             </div>
           </dl>
           <p className="telemetry-footnote">
+            {stats.peers.suspended !== undefined &&
+              'Applied includes verified suspensions. '}
             Traffic includes unmanaged peers on the current interface. Counters
             can reset and are not historical totals. Missing rates need
             comparable samples; recent handshakes do not guarantee connectivity.

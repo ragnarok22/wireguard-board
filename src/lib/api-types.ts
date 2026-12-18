@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  peerMetadataSchema,
+  peerStateSchema,
+  type PeerMetadata,
+} from '../../shared/peer-fields.ts'
 
 export const serverMetadataSchema = z.object({
   id: z.string().min(1),
@@ -25,10 +30,11 @@ export const observationSchema = z.object({
   persistent_keepalive: counter,
 })
 export const peerSchema = z.object({
+  ...peerMetadataSchema.shape,
   id: z.uuid(),
   public_key: z.string().min(1),
   address: z.ipv4(),
-  state: z.enum(['pending', 'active', 'deleting']),
+  state: peerStateSchema,
   created_at: z.number().finite().nonnegative(),
   applied: z.boolean(),
   psk_enabled: z.boolean().optional(), // Absent on pre-0.10 nodes.
@@ -90,6 +96,10 @@ export const vpnStatsSchema = z.object({
     active: counter,
     pending: counter,
     deleting: counter,
+    suspending: counter.optional(),
+    suspended: counter.optional(),
+    resuming: counter.optional(),
+    suspended_present: counter.optional(),
     applied: counter,
     observed: counter,
     unmanaged: counter,
@@ -188,16 +198,19 @@ export const pskPreparationSchema = z.object({
     .regex(/^PresharedKey = [A-Za-z0-9+/]{43}=$/m),
 })
 export const pskPeerSchema = peerSchema.extend({ psk_enabled: z.boolean() })
-export type PskChange = {
+export type AccessAction = 'suspend' | 'resume'
+export type PeerChange = {
+  action: 'psk' | AccessAction
   peer: z.infer<typeof pskPeerSchema>
   retryAfterMs: number
 }
 export type CreatedPeer = z.infer<typeof createdPeerSchema> & {
   retryAfterMs: number
 }
-export type PeerInput = { address?: string; use_psk?: boolean } & (
-  { key_mode: 'generated' } | { key_mode: 'external'; public_key: string }
-)
+export type PeerInput = PeerMetadata & {
+  address?: string
+  use_psk?: boolean
+} & ({ key_mode: 'generated' } | { key_mode: 'external'; public_key: string })
 
 export function normalizeApiUrl(value: string): string {
   let url: URL

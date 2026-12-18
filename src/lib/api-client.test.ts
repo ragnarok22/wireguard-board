@@ -19,6 +19,7 @@ describe('versioned API contract', () => {
   it.each([
     ['address_pool_exhausted', 'address pool is full'],
     ['address_already_reserved', 'automatic allocation'],
+    ['external_id_already_reserved', 'external ID is already reserved'],
     ['public_key_already_exists', 'different key'],
     ['idempotency_key_mismatch', 'different request'],
     ['idempotency_peer_revoked', 'new request key'],
@@ -75,6 +76,39 @@ describe('versioned API contract', () => {
       'unexpected response',
     )
     await expect(api.peer(server, peer.id)).rejects.toThrow('different peer')
+  })
+  it.each([
+    [200, peer],
+    [200, { ...peer, state: 'suspended' }],
+    [200, { ...peer, state: 'suspended', observation: null, id: operation.id }],
+    [202, { ...peer, state: 'suspended', observation: null }],
+    [202, { ...peer, state: 'resuming', applied: false }],
+  ] as const)(
+    'rejects an inconsistent suspension response (HTTP %s)',
+    async (status, body) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse(body, status)),
+      )
+      await expect(
+        api.changeAccess(server, peer.id, 'suspend'),
+      ).rejects.toThrow('Unexpected access response')
+    },
+  )
+  it('checks the peer and changed fields before accepting a metadata edit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse({ ...peer, id: operation.id, name: 'New' }),
+        )
+        .mockResolvedValueOnce(jsonResponse({ ...peer, name: 'Old' })),
+    )
+    for (let i = 0; i < 2; i++)
+      await expect(
+        api.updatePeer(server, peer.id, { name: 'New' }),
+      ).rejects.toThrow('Unexpected metadata response')
   })
   it('retains the node’s default window and distinguishes missing activity from invalid totals', async () => {
     const mock = vi

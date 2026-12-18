@@ -9,9 +9,9 @@ import type { ReactNode } from 'react'
 import { operation, peer, server, jsonResponse } from '@/test/api-fixtures'
 import { serverQueryKey } from '@/lib/api-client'
 import {
-  recordPskChange,
-  usePendingPsks,
-  usePskProgress,
+  recordPeerChange,
+  usePendingPeerChanges,
+  usePeerProgress,
   trackOperation,
   useOperation,
   useTrackedOperations,
@@ -49,21 +49,25 @@ describe('durable operation tracking', () => {
     vi.stubGlobal('fetch', mock)
     const { client, wrapper } = setup()
     const change = {
+      action: 'psk' as const,
       peer: { ...peer, psk_enabled: false, applied: false },
       retryAfterMs: 7000,
     }
-    await recordPskChange(client, server, change)
-    await recordPskChange(client, server, change)
-    const tracked = renderHook(({ selected }) => usePendingPsks(selected), {
-      wrapper,
-      initialProps: { selected: server },
-    })
+    await recordPeerChange(client, server, change)
+    await recordPeerChange(client, server, change)
+    const tracked = renderHook(
+      ({ selected }) => usePendingPeerChanges(selected),
+      {
+        wrapper,
+        initialProps: { selected: server },
+      },
+    )
     expect(tracked.result.current).toHaveLength(1)
     const item = tracked.result.current[0]
     tracked.rerender({ selected: { ...server, session: 'other' } })
     expect(tracked.result.current).toEqual([])
     tracked.rerender({ selected: server })
-    const polling = renderHook(() => usePskProgress(server, item), { wrapper })
+    const polling = renderHook(() => usePeerProgress(server, item), { wrapper })
     const advance = (ms: number) =>
       act(async () => {
         await vi.advanceTimersByTimeAsync(ms)

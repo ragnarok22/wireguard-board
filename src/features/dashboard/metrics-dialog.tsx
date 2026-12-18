@@ -20,9 +20,10 @@ function NetworkMetrics({ text }: { text: string }) {
   // The API exports these series without labels. Preserve the raw scrape below.
   const values = new Map<string, number>()
   for (const line of text.split('\n')) {
-    const match = /^wireguard_(interface_mtu_bytes|netns_\w+)\s+(\S+)\s*$/.exec(
-      line,
-    )
+    const match =
+      /^wireguard_(interface_mtu_bytes|netns_\w+|suspended_peers(?:_present)?)\s+(\S+)\s*$/.exec(
+        line,
+      )
     if (!match) continue
     const value = Number(match[2])
     if (Number.isInteger(value) && value >= 0) values.set(match[1], value)
@@ -39,6 +40,15 @@ function NetworkMetrics({ text }: { text: string }) {
         </span>
       </div>
       <dl className="telemetry-details">
+        {values.has('suspended_peers') && (
+          <div>
+            <dt>Suspended / still on interface</dt>
+            <dd>
+              {values.get('suspended_peers')} /{' '}
+              {values.get('suspended_peers_present') ?? '—'}
+            </dd>
+          </div>
+        )}
         {networkMetrics.map(([name, label]) => (
           <div key={name}>
             <dt>{label}</dt>

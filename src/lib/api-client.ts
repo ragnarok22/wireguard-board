@@ -1,5 +1,11 @@
 import type { z } from 'zod'
-import { matchesPskChange, pskChangeRequest, retryDelay } from './api-protocol'
+import type { PeerFilters, PeerMetadata } from '../../shared/peer-fields'
+import {
+  matchesAccessResponse,
+  matchesPskChange,
+  pskChangeRequest,
+  retryDelay,
+} from './api-protocol'
 import {
   configTemplateSchema,
   createdPeerSchema,
@@ -14,9 +20,10 @@ import {
   serverInfoSchema,
   systemInfoSchema,
   vpnStatsSchema,
+  type AccessAction,
   type Peer,
+  type PeerChange,
   type PeerInput,
-  type PskChange,
   type ServerConnection,
 } from './api-types'
 
@@ -45,6 +52,19 @@ const conflictAdvice = new Map([
     'This public key is already in use. Check the existing peer or use a different key.',
   ],
   [
+    'external_id_already_reserved',
+    'This external ID is already reserved. Choose another ID or clear it on the other peer.',
+  ],
+  ['peer_deleting', 'This peer is being deleted and can no longer be changed.'],
+  [
+    'peer_creation_pending',
+    'Wait for peer creation to finish before changing access.',
+  ],
+  [
+    'access_change_pending',
+    'Wait for the current access change to finish before reversing it.',
+  ],
+  [
     'idempotency_key_mismatch',
     'This request key already belongs to a different request. Check the original peer before starting a new request.',
   ],
@@ -66,7 +86,7 @@ const conflictAdvice = new Map([
   ],
   [
     'psk_change_pending',
-    'A PSK change is pending. Wait for WireGuard to apply it before preparing another key.',
+    'A PSK change is pending. Wait for WireGuard to apply it before making another change.',
   ],
   [
     'psk_preparation_mismatch',
@@ -198,7 +218,7 @@ async function changePsk(
   server: ServerConnection,
   id: string,
   preparationId: string | null,
-): Promise<PskChange> {
+): Promise<PeerChange> {
   const enable = preparationId !== null
   const {
     data: peer,
@@ -218,7 +238,7 @@ async function changePsk(
       'Unexpected PSK response. Refresh the peer to verify the change.',
       status,
     )
-  return { peer, retryAfterMs }
+  return { action: 'psk', peer, retryAfterMs }
 }
 
 export const api = {
@@ -241,19 +261,41 @@ export const api = {
       vpnStatsSchema,
       signal,
     ),
-  peerPage: (server: ServerConnection, after?: string, signal?: AbortSignal) =>
-    read(
-      server,
-      `/v1/peers?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`,
-      peersSchema,
-      signal,
-    ),
-  async peers(server: ServerConnection, signal?: AbortSignal): Promise<Peer[]> {
+  async peerPage(
+    server: ServerConnection,
+    after?: string,
+    signal?: AbortSignal,
+    filters: PeerFilters = {},
+  ) {
+    const query = new URLSearchParams({ limit: '100' })
+    if (after) query.set('after', after)
+    // Keep names and integration IDs out of the board's URL and access logs.
+    const metadata = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value === undefined) continue
+      const params = key === 'name' || key === 'external_id' ? metadata : query
+      params.set(key, value)
+    }
+    const headers = metadata.size
+      ? { 'X-WireGuard-Peer-Filters': metadata.toString() }
+      : undefined
+    return (
+      await requiredRequest(server, `/v1/peers?${query}`, peersSchema, {
+        signal,
+        headers,
+      })
+    ).data
+  },
+  async peers(
+    server: ServerConnection,
+    signal?: AbortSignal,
+    filters?: PeerFilters,
+  ): Promise<Peer[]> {
     const peers = new Map<string, Peer>()
     const cursors = new Set<string>()
     let after: string | undefined
     do {
-      const page = await api.peerPage(server, after, signal)
+      const page = await api.peerPage(server, after, signal, filters)
       page.items.forEach((peer) => peers.set(peer.id, peer))
       after = page.next_cursor ?? undefined
       if (after && cursors.has(after))
@@ -269,6 +311,55 @@ export const api = {
         'The API returned a different peer. Refresh the inventory.',
       )
     return peer
+  },
+  async updatePeer(
+    server: ServerConnection,
+    id: string,
+    changes: PeerMetadata,
+  ) {
+    const { data, status } = await requiredRequest(
+      server,
+      peerPath(id),
+      peerSchema,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(changes),
+      },
+    )
+    if (
+      status !== 200 ||
+      data.id !== id ||
+      Object.entries(changes).some(
+        ([key, value]) => data[key as keyof PeerMetadata] !== value,
+      )
+    )
+      throw new ApiError(
+        'Unexpected metadata response. Refresh the peer to verify the edit.',
+        status,
+      )
+    return data
+  },
+  async changeAccess(
+    server: ServerConnection,
+    id: string,
+    action: AccessAction,
+  ): Promise<PeerChange> {
+    const {
+      data: peer,
+      status,
+      retryAfterMs,
+    } = await requiredRequest(
+      server,
+      `${peerPath(id)}/${action}`,
+      pskPeerSchema,
+      { method: 'POST' },
+    )
+    if (!matchesAccessResponse(peer, id, action, status))
+      throw new ApiError(
+        'Unexpected access response. Refresh the peer to verify access.',
+        status,
+      )
+    return { action, peer, retryAfterMs }
   },
   peerStats: (
     server: ServerConnection,

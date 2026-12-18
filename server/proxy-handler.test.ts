@@ -160,6 +160,13 @@ describe('bounded API routing', () => {
     '/v1/peers?limit=0',
     '/v1/peers?limit=1&limit=2',
     '/v1/peers?after=invalid',
+    '/v1/peers?state=unknown',
+    '/v1/peers?psk_enabled=1',
+    '/v1/peers?address=10.0.0.1/32',
+    '/v1/peers?description=private',
+    '/v1/peers?external_id=+',
+    '/v1/peers?name=%00',
+    `/v1/peers?name=${'a'.repeat(129)}`,
     '/v1/stats?handshake_window_seconds=3601',
     `/v1/peers/${peer.id}/stats?activity_window_seconds=0`,
     `/v1/peers/${peer.id}/stats?activity_window_seconds=3601`,
@@ -191,6 +198,9 @@ describe('proxy request contract', () => {
     preparation_id: createdPeer.operation.id,
   })
   it.each([
+    ['POST', `/v1/peers/${peer.id}/suspend`, undefined],
+    ['POST', `/v1/peers/${peer.id}/resume`, undefined],
+    ['PATCH', `/v1/peers/${peer.id}`, '{"name":"Laptop","description":null}'],
     ['POST', `${pskPath}/prepare`, undefined],
     ['PUT', pskPath, activation],
     ['DELETE', pskPath, undefined],
@@ -226,6 +236,19 @@ describe('proxy request contract', () => {
     },
   )
   it.each([
+    ['POST', `/v1/peers/${peer.id}/resume`, '{}'],
+    ['POST', `/v1/peers/${peer.id}/suspend?now=true`, undefined],
+    ['PATCH', `/v1/peers/${peer.id}`, '{}'],
+    ['PATCH', `/v1/peers/${peer.id}`, '{"state":"active"}'],
+    ['PATCH', `/v1/peers/${peer.id}`, '{"name":"secret","address":"10.0.0.2"}'],
+    ['PATCH', `/v1/peers/${peer.id}`, '{"external_id":true}'],
+    ['PATCH', `/v1/peers/${peer.id}`, '{"description":"   "}'],
+    [
+      'PATCH',
+      `/v1/peers/${peer.id}`,
+      JSON.stringify({ description: 'x'.repeat(1025) }),
+    ],
+    ['PATCH', '/v1/peers', '{"name":"secret"}'],
     ['POST', pskPath, undefined],
     ['POST', `${pskPath}/prepare`, '{}'],
     ['DELETE', `${pskPath}/prepare`, undefined],
@@ -236,7 +259,7 @@ describe('proxy request contract', () => {
     ['PUT', pskPath, `{"preparation_id":"${peer.id}","psk":"secret"}`],
     ['PUT', `/v1/peers/${peer.id}`, activation],
   ])(
-    'rejects unexpected PSK routes or bodies: %s %s',
+    'rejects unexpected peer routes or bodies: %s %s',
     async (method, path, body) => {
       const send = vi.fn()
       const response = await handleProxy(
@@ -484,6 +507,48 @@ describe('proxy request contract', () => {
       { resolve },
     )
     expect(cancelled.status).toBe(499)
+  })
+  it('repeats every filter across cursors and keeps metadata out of board URLs', async () => {
+    const filters = {
+      name: 'München & 20%_+ #1',
+      external_id: 'Case?Sensitive&state=active',
+      state: 'suspended',
+      psk_enabled: 'false',
+      address: peer.address,
+    } as const
+    const send = vi.fn<SendUpstream>(async ({ url }) =>
+      upstream({
+        items: [],
+        next_cursor: url.searchParams.has('after') ? null : peer.id,
+      }),
+    )
+    const browser = vi.fn((input: string, options: RequestInit) =>
+      handleProxy(new Request(`https://board.example.com${input}`, options), {
+        resolve,
+        send,
+      }),
+    )
+    vi.stubGlobal('fetch', browser)
+    await api.peers(server, undefined, filters)
+    expect(send).toHaveBeenCalledTimes(2)
+    for (const [index, [input]] of send.mock.calls.entries()) {
+      expect(browser.mock.calls[index][0]).not.toMatch(
+        /M%C3|Sensitive|external_id|name/,
+      )
+      expect(input.headers).not.toHaveProperty('X-WireGuard-Peer-Filters')
+      expect(Object.fromEntries(input.url.searchParams)).toEqual({
+        limit: '100',
+        ...(index ? { after: peer.id } : {}),
+        ...filters,
+      })
+    }
+  })
+  it('rejects duplicate or misplaced peer filters before contacting the server', () => {
+    expect(() =>
+      validateRoute('/v1/peers?name=device', 'GET', 'name=other'),
+    ).toThrow()
+    expect(() => validateRoute('/metrics', 'GET', 'name=private')).toThrow()
+    expect(() => validateRoute('/v1/peers', 'GET', 'after=abc')).toThrow()
   })
   it('connects the browser API client to the proxy with pending responses and exact idempotency', async () => {
     const send = vi.fn<SendUpstream>(async () =>

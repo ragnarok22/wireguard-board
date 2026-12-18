@@ -50,6 +50,8 @@ function fixture(
       | 'contract'
       | 'network'
       | 'activation'
+      | 'suspension'
+      | 'filters'
       | 'stats'
     preexisting?: boolean
     pending?: boolean
@@ -61,6 +63,7 @@ function fixture(
   let postCount = 0
   let enabled = false
   let sampled = false
+  let current = peer
   const deleteOperation = {
     ...operation,
     id: 'f5df978a-5c11-4d17-b425-4aeb2c349cb8',
@@ -95,7 +98,7 @@ function fixture(
       )
     else expect(new Headers(init?.headers).has('X-API-Token')).toBe(false)
     if (path === '/livez')
-      return json({ ...live, version: options.version ?? '0.11.0' })
+      return json({ ...live, version: options.version ?? '0.11.1' })
     if (path === '/readyz') return json(health)
     if (path === '/v1/server') return json(serverInfo)
     if (path === '/metrics')
@@ -103,6 +106,45 @@ function fixture(
         options.fail === 'metrics' ? 'not-metrics' : 'wireguard_available 1\n',
         { headers: { 'Content-Type': 'text/plain' } },
       )
+    if (path === peerPath && init?.method === 'PATCH') {
+      expect(new Headers(init.headers).has('Idempotency-Key')).toBe(false)
+      current = {
+        ...current,
+        external_id: JSON.parse(String(init.body)).external_id,
+      }
+      return json(current)
+    }
+    if (path === `${peerPath}/suspend` || path === `${peerPath}/resume`) {
+      expect(init?.method).toBe('POST')
+      expect(init?.body).toBeUndefined()
+      const suspend = path.endsWith('/suspend')
+      current = {
+        ...current,
+        state: suspend ? 'suspended' : 'active',
+        observation:
+          suspend && options.fail !== 'suspension' ? null : peer.observation,
+      }
+      return options.pending
+        ? json(
+            {
+              ...current,
+              applied: false,
+              state: suspend ? 'suspending' : 'resuming',
+            },
+            202,
+            { 'Retry-After': '4' },
+          )
+        : json(current)
+    }
+    if (path === '/v1/peers?state=suspended&psk_enabled=false') {
+      expect(new Headers(init?.headers).get('X-WireGuard-Peer-Filters')).toBe(
+        `external_id=${current.external_id}`,
+      )
+      return json({
+        items: options.fail === 'filters' ? [] : [current],
+        next_cursor: null,
+      })
+    }
     if (path === `${peerPath}/psk/prepare`) {
       expect(init?.method).toBe('POST')
       expect(init?.body).toBeUndefined()
@@ -200,7 +242,7 @@ function fixture(
         ? json({}, 404)
         : options.fail === 'inspection'
           ? json({}, 500)
-          : json({ ...peer, psk_enabled: enabled })
+          : json({ ...current, psk_enabled: enabled })
     throw new Error('Unexpected smoke route')
   })
   return fetchMock
@@ -240,6 +282,9 @@ describe('deployed smoke workflow', () => {
       'POST',
       'PUT',
       'DELETE',
+      'PATCH',
+      'POST',
+      'POST',
       'DELETE',
     ])
     expect(new Headers(mutations[0][1]?.headers).get('Idempotency-Key')).toBe(
@@ -250,6 +295,9 @@ describe('deployed smoke workflow', () => {
       key_mode: 'generated',
       use_psk: false,
     })
+    expect(progress).toHaveBeenCalledWith(
+      'Peer metadata, filters, suspension and resume verified.',
+    )
     expect(progress).toHaveBeenCalledWith(
       'Persistent peer statistics verified.',
     )
@@ -283,12 +331,12 @@ describe('deployed smoke workflow', () => {
       fetchMock.mock.calls.some(([input]) => String(input).includes('stats')),
     ).toBe(false)
   })
-  it('follows accepted creation, PSK changes, warm-up and revocation using the upstream retry interval', async () => {
+  it('follows creation, PSK and access changes, warm-up and revocation using the upstream retry interval', async () => {
     const wait = vi.fn<(milliseconds: number) => Promise<void>>(async () => {})
     const fetchMock = fixture({ pending: true })
     await runDeploymentSmoke(config, { fetch: fetchMock, wait })
     expect(wait.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([
-      7000, 3000, 3000, 2000, 7000,
+      7000, 3000, 3000, 4000, 4000, 2000, 7000,
     ])
     expect(
       fetchMock.mock.calls.some(([input]) =>
@@ -302,6 +350,8 @@ describe('deployed smoke workflow', () => {
     'inspection',
     'contract',
     'activation',
+    'suspension',
+    'filters',
     'stats',
   ] as const)(
     'cleans up a newly created peer after a %s failure',
